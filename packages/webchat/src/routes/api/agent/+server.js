@@ -73,7 +73,9 @@ export async function POST({ request, getClientAddress }) {
     // A peer host's search over this host's stores (runner/rev6/pull/remote-search.mjs): the legs this instance offers a peer, never its webchat
     // transcripts (they hold other members' chats), run as the runner's search-remote.mjs with this server's env (memory store, scope, access).
     const request = { ...(body.request || {}), legs: (body.request?.legs || ['memory']).filter((l) => l === 'memory' || l === 'entities') };
-    const script = new URL('../../../../../runner/rev6/pull/search-remote.mjs', import.meta.url).pathname;
+    // the runner package, as the deploy env names it (a built release lives elsewhere, so a path relative to this file only holds in the source tree)
+    const runtime = process.env.TOPHAT_RUNTIME_DIR || process.env.TOPHAT_REPO || new URL('../../../../../runner', import.meta.url).pathname;
+    const script = join(runtime, 'rev6', 'pull', 'search-remote.mjs');
     const raw = await new Promise((done) => {
       execFile(process.execPath, ['--no-warnings', script, '--b64', Buffer.from(JSON.stringify(request), 'utf8').toString('base64')], { env: process.env, timeout: 20_000, maxBuffer: 8_000_000 },
         (error, stdout) => done(error && !stdout ? `${JSON.stringify({ remote: 1, ok: false, error: String(error.message).slice(0, 200) })}\n` : stdout));
