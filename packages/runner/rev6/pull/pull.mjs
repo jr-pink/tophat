@@ -197,7 +197,7 @@ export function createRunner({ args, env = process.env, write = (line) => proces
     // sourcePartialMs: the source leg hands over what its fast corpora found by then (unified-search.mjs), so the
     // first request carries source hits instead of waiting the 3 to 6 s the slowest corpus takes
     const partialMs = env.TOPHAT_REV6_SOURCE_PARTIAL_MS === undefined || env.TOPHAT_REV6_SOURCE_PARTIAL_MS === '' ? 450 : Number(env.TOPHAT_REV6_SOURCE_PARTIAL_MS);
-    const unified = hf.has('unify') ? { deps: { ...searchDeps({ env, sessionId, clock: now }), sourcePartialMs: partialMs }, context: ledger.previousOwnerText(sessionId) } : null;
+    const unified = hf.has('unify') ? { deps: { ...searchDeps({ env, sessionId, clock: now, door: doorOf(text) || doorNow() }), sourcePartialMs: partialMs }, context: ledger.previousOwnerText(sessionId) } : null;
     for (const [pass, promise, staged] of (factories.prefetchPasses || prefetchPasses)(text, saidAt, { env, now, storeInstalled: store.installed, memorySearch: (p) => cli('search', p, { env }), unified })) {
       const started = Date.now(), key = `${prefix}${pass}`;
       const landed = promise.then((block) => {

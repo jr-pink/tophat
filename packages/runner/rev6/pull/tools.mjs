@@ -14,6 +14,7 @@ import { imageRef, publicPrompt, viewableImage } from './context.mjs';
 import { localStamp, withLocalTimes } from '../base/clock.mjs';
 import { clip, cut } from '../base/text.mjs';
 import { memoryDb } from '../base/paths.mjs';
+import { askPeer, remotePeers, selfFreshness } from './remote-search.mjs';
 import { sharedSecretIndex } from '../base/redact.mjs';
 import { renderMemoryRead, renderMemorySearch, memoryReadBudget } from '../tools/runner/memory-render.mjs';
 import { messagesConfigured, messagesToolSpec, messagesText, recentMessages } from '../tools/runner/messages.mjs';
@@ -338,7 +339,7 @@ export function redactToolResult(result, index) {
  * the webchat transcripts and, when web tools are on, SearXNG only (never the third-party fallbacks the owner switched off).
  * One definition, used by the tool handler and by the bench.
  */
-export function searchDeps({ env = process.env, sessionId = null, clock = () => new Date().toISOString(), memoryRead = null, readFile = null, asOf = null, now = null } = {}) {
+export function searchDeps({ env = process.env, sessionId = null, clock = () => new Date().toISOString(), memoryRead = null, readFile = null, asOf = null, now = null, door = null, peers = undefined } = {}) {
   const store = memoryStore(env);
   const web = webConfigured(env) ? { ...env, TOPHAT_RUNNER_WEB_SEARCH_ORDER: 'searxng', TOPHAT_RUNNER_WEB_JINA: '0' } : null;
   return {
@@ -354,6 +355,12 @@ export function searchDeps({ env = process.env, sessionId = null, clock = () => 
     // the transcript read off the runner's thread (webchat-worker.mjs); TOPHAT_REV6_SEARCH_INLINE=1 keeps it in-process
     ...(env.TOPHAT_REV6_SEARCH_INLINE === '1' ? {} : { webchatRun: webchatOffThread }),
     memoryRead, readFile,
+    // the other machine as one more leg (remote-search.mjs): over the turn's door when it has one, else the peers this host's hosts.json lists
+    remotePeers: peers ?? remotePeers({ env, door }),
+    remoteSearch: (peer, request) => askPeer(peer, request, { env }),
+    remoteOpen: async (peer, ref) => (await askPeer(peer, { open: ref }, { env, timeoutMs: 20_000 })).text,
+    selfLabel: env.TOPHAT_DEVICE || null,
+    selfFresh: () => selfFreshness(env),
   };
 }
 
@@ -445,7 +452,7 @@ export function createTools({ db, sessionId, cwd, roots = [], env = process.env,
     },
     async source_search(i) { return sourceSearchText(i, { env, now: clock() }); },
     async search(i) {
-      const deps = searchDeps({ env, sessionId, clock, memoryRead: (r) => handlers.memory_read(r), readFile: (p) => handlers.read_file({ path: p }) });
+      const deps = searchDeps({ env, sessionId, clock, door: door(), memoryRead: (r) => handlers.memory_read(r), readFile: (p) => handlers.read_file({ path: p }) });
       const out = await unifiedSearch(i, deps);
       return out.error ? { error: out.text } : out.text;
     },

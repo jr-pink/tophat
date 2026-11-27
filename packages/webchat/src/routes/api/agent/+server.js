@@ -1,6 +1,7 @@
 
 
 import { readFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
 import { json } from '@sveltejs/kit';
@@ -66,6 +67,18 @@ export async function POST({ request, getClientAddress }) {
     applyAction({ op: 'conversation.set_archived', conversation_id: id, payload: { archived: true } });
     app.runner.retire(id);
     return json({ ok: true });
+  }
+
+  if (op === 'search') {
+    // A peer host's search over this host's stores (runner/rev6/pull/remote-search.mjs): the legs this instance offers a peer, never its webchat
+    // transcripts (they hold other members' chats), run as the runner's search-remote.mjs with this server's env (memory store, scope, access).
+    const request = { ...(body.request || {}), legs: (body.request?.legs || ['memory']).filter((l) => l === 'memory' || l === 'entities') };
+    const script = new URL('../../../../../runner/rev6/pull/search-remote.mjs', import.meta.url).pathname;
+    const raw = await new Promise((done) => {
+      execFile(process.execPath, ['--no-warnings', script, '--b64', Buffer.from(JSON.stringify(request), 'utf8').toString('base64')], { env: process.env, timeout: 20_000, maxBuffer: 8_000_000 },
+        (error, stdout) => done(error && !stdout ? `${JSON.stringify({ remote: 1, ok: false, error: String(error.message).slice(0, 200) })}\n` : stdout));
+    });
+    return new Response(raw, { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
   }
 
   if (op === 'archive') {

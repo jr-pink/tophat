@@ -13,7 +13,7 @@ import { entriesOf, entryPath, nextCall } from '../retrieval/rank.mjs';
 import { PERSONAL, contentWords, coverage as unitCoverage, coverageUnits, expandQuery, queryWords, senseNote, timeWindow, topicWords } from '../retrieval/senses.mjs';
 import { webchatCount, webchatDbPath, webchatOpen, webchatSearch, webchatSessions } from '../retrieval/webchat.mjs';
 
-export const UNIFY_PIECES = Object.freeze(['webchat', 'expand', 'window', 'fresh', 'web', 'rrf', 'link', 'evidence', 'echo', 'recency', 'qclean']);
+export const UNIFY_PIECES = Object.freeze(['webchat', 'expand', 'window', 'fresh', 'web', 'rrf', 'link', 'evidence', 'echo', 'recency', 'qclean', 'remote']);
 export function unifyFeatures(env = process.env) {
   const raw = String(env.TOPHAT_REV6_UNIFY ?? '').trim();
   if (!raw || raw === 'all') return new Set(UNIFY_PIECES);
@@ -24,7 +24,7 @@ export function unifyFeatures(env = process.env) {
 }
 
 const DERIVED_LABELS = new Set(['knowledge', 'findings+graphs', 'AGENTS.md+docs', 'claude-memory', 'headspaces', 'journal']);
-const LEG_WEIGHT = { webchat: 1.0, memory: 0.85, source: 0.9, entities: 0.95 };
+const LEG_WEIGHT = { webchat: 1.0, memory: 0.85, source: 0.9, entities: 0.95, remote: 0.9 };
 const RRF_K = 8;
 const clipText = (s, n) => { const t = String(s || '').replace(/\s+/gu, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
@@ -49,6 +49,45 @@ async function leg(name, ms, fn) {
   } catch (error) {
     return { name, ok: false, ms: Date.now() - t0, hits: [], err: String(error.message || error).slice(0, 160), timeout: Boolean(error.timeout) };
   } finally { clearTimeout(timer); }
+}
+
+
+// ---- the other machine as a leg (remote-search.mjs) ---------------------------------------------------------------------------------
+/** What to type on a peer to open an entry whose own `open` is a command for that host: a file through the door's cat, a command through its run, in the peer's ask root. */
+export function remoteOpen(h, peer, root) {
+  const open = String(h.open || '');
+  if (h.leg === 'webchat' || h.kind === 'chat') return `search {open: "@${peer.id}:${h.ref}"}`;
+  if (/^(webchat\/|[a-z]+_[0-9a-z]{6,})/u.test(String(h.ref || '')) && h.kind?.startsWith('memory')) return `search {open: "@${peer.id}:${h.ref}"}`;
+  if (peer.kind === 'door' && open) {
+    const file = /^read_file (.+)$/u.exec(open)?.[1];
+    if (file) return `[on ${peer.id}] ${peer.tool} cat ${file}`;
+    return `[on ${peer.id}] ${root ? `DOOR_CWD=${root} ` : ''}${peer.tool} run ${JSON.stringify(open)}`;
+  }
+  return open ? `[on ${peer.id}] ${open}` : `[on ${peer.id}] ${h.ref}`;
+}
+const MEMORY_ID = /^(webchat\/|r_[0-9a-f]{6,}|[enwp]_[0-9a-z]{6,})/u;
+/** A peer's answer as hits of this host's fusion: tagged with the host, refs and opens that work from here; memory ids shared by sync dedupe against the local copies. */
+export function remoteHits(answer, peer) {
+  return (answer?.hits || []).map((h) => ({ ...h, leg: 'remote', origLeg: h.leg, host: peer.id, kind: `${h.kind} @${peer.id}`, ref: `@${peer.id}:${h.ref}`, open: remoteOpen(h, peer, answer.root),
+    ...(MEMORY_ID.test(String(h.ref || '')) ? { dedupe: h.ref } : {}) }));
+}
+const remoteLegName = (peer) => `remote:${peer.id}`;
+const isRemote = (l) => String(l?.name || '').startsWith('remote:');
+/** The line that says which hosts answered, which did not, and how fresh each one is. */
+export function hostsLine(legs, { env, selfLabel, selfFresh, nowIso }) {
+  const at = (iso) => (iso ? localStamp(iso, env) || iso : null);
+  const fr = (f) => (f ? `last intake ${at(f.intake) || 'unknown'}${f.consolidation ? `, last consolidation ${at(f.consolidation)}` : ''}${f.health && f.health !== 'ok' ? `, health ${f.health}` : ''}` : 'freshness unknown');
+  const parts = [`${selfLabel} (this host; ${fr(selfFresh)})`];
+  for (const l of legs.filter(isRemote)) {
+    const id = l.name.slice('remote:'.length);
+    if (l.pending) { parts.push(`${id} still answering`); continue; }
+    if (!l.ok) { parts.push(`${id} ${l.timeout ? `TIMED OUT after ${l.ms} ms` : `FAILED (${l.err})`}; everything only it holds is unknown for this query, not empty`); continue; }
+    const x = l.extra || {};
+    const legsTxt = (x.legs || []).map((g) => `${g.name} ${g.ok ? g.n : g.timeout ? 'timed out' : 'failed'}`).join(', ');
+    parts.push(`${id} answered in ${l.ms} ms (${legsTxt || 'no legs'}; ${fr(x.fresh)})`);
+  }
+  void nowIso;
+  return `hosts: ${parts.join('; ')}`;
 }
 
 // ---- leg adapters: structured results to common hits ---------------------------------------------------------
@@ -173,7 +212,7 @@ export function ownGenerated(h) {
   if (!h) return false;
   // a note or work item derived only from chat turns is a summary of our conversation, not of a record
   if (h.derived && Array.isArray(h.refs) && h.refs.length && h.refs.every((r) => String(r).startsWith('webchat/'))) return true;
-  if (h.leg === 'webchat' && h.who && h.who !== 'owner') return true;
+  if ((h.leg === 'webchat' || h.origLeg === 'webchat') && h.who && h.who !== 'owner') return true;
   if (h.raw && h.source === 'webchat' && h.who === 'tophat') return true;
   if (h.kind === 'memory work' || OWN_SOURCES.test(String(h.source || ''))) return true;
   return AUTOMATED_TEXT.test(`${h.title || ''} ${h.snippet || ''}`);
@@ -231,7 +270,7 @@ export function fuse(legs, { units, window, nowMs, features, newest, query = '',
   }
   const seen = new Map();
   for (const r of rows) {
-    const key = `${r.leg === 'webchat' ? r.ref : r.ref}`, prior = seen.get(key);
+    const key = r.dedupe || r.ref, prior = seen.get(key);
     // the same record from the memory leg and the entity leg: the better rank, with the entity's tag and coverage kept
     const ent = r.entity || prior?.entity, keep = !prior || r.rank < prior.rank ? r : prior, other = keep === r ? prior : r;
     seen.set(key, ent && !keep.entity && other ? { ...keep, entity: other.entity, title: other.title, cov: Math.max(keep.cov, other.cov) } : keep);
@@ -244,7 +283,7 @@ export function fuse(legs, { units, window, nowMs, features, newest, query = '',
     const rec = Math.exp(-age / 21);
     const inWin = window && r.at && r.at >= window.since && r.at <= window.until;
     // Code hits are for code questions; echoes of the question are not evidence; documents that match one word are noise.
-    const noise = (NOISY_SOURCES.test(String(r.source || '')) && r.cov < 0.6 ? 0.4 : 1) * (r.source === 'code' && !CODE_QUESTION.test(query) ? 0.3 : 1) * (query && r.leg !== 'webchat' && isEchoOf(query, `${r.title} ${r.snippet}`) ? 0.15 : 1);
+    const noise = (NOISY_SOURCES.test(String(r.source || '')) && r.cov < 0.6 ? 0.4 : 1) * (r.source === 'code' && !CODE_QUESTION.test(query) ? 0.3 : 1) * (query && (r.origLeg || r.leg) !== 'webchat' && isEchoOf(query, `${r.title} ${r.snippet}`) ? 0.15 : 1);
     // evidence: our own text (assistant turns, work items, chat-only summaries, wake/timer text) is a lead, not a record
     const evidence = features.has('evidence') && !chatAsked && ownGenerated(r) ? OWN_WEIGHT : 1;
     r.score = noise * evidence * linkFactor(r, linked) * base * (0.35 + 0.65 * r.cov) * (1 + (features.has('fresh') ? (newest ? 0.7 : features.has('recency') ? 0.3 : 0) * rec : 0) + (features.has('window') && inWin ? 0.6 : 0));
@@ -266,12 +305,13 @@ export function fuse(legs, { units, window, nowMs, features, newest, query = '',
   return list;
 }
 
-function render(hits, { legs, nowIso, env, window, expansion, notes, web, limit, query, maxChars, startAt = 0, continued = false, link = null }) {
+function render(hits, { legs, nowIso, env, window, expansion, notes, web, limit, query, maxChars, startAt = 0, continued = false, link = null, selfLabel = null, selfFresh = null }) {
   const nowMs = Date.parse(nowIso);
   const lines = [];
   const legLine = legs.map((l) => (l.pending ? `${l.name} running` : l.partial ? `${l.name} ${l.hits.length} so far (${l.ms} ms; ${l.pendingCorpora.length} corpora still running)` : `${l.name} ${l.ok ? `${l.hits.length}` : (l.skipped ? 'skipped' : 'FAILED')} (${l.ms} ms)`)).join(', ');
   lines.push(continued ? `search continued "${clipText(query, 100)}" | ${legLine} | the full ranking's hits that the partial list above did not show, numbered after it`
     : `search "${clipText(query, 100)}" | ${localStamp(nowIso, env) || nowIso} | ${legLine}`);
+  if (!continued && legs.some(isRemote)) lines.push(hostsLine(legs, { env, selfLabel: selfLabel || env.TOPHAT_DEVICE || 'this host', selfFresh, nowIso }));
   if (!continued && link?.line) lines.push(`${link.line} (linked before searching: this chat, then people who messaged you in the last 14 days, then Contacts, then the store; a full name is laddered that way; a bare first name two or more people carry is listed with every candidate and number, never guessed by recency)`);
   if (expansion?.senses?.length) lines.push(`sense: ${senseNote(expansion.senses)}`);
   for (const l of legs) if (l.name === 'entities' && l.ok && l.note) lines.push(clipText(l.note, 600));
@@ -307,6 +347,12 @@ function render(hits, { legs, nowIso, env, window, expansion, notes, web, limit,
 export async function unifiedSearch(input = {}, deps = {}) {
   if (input.open) {
     const env = deps.env || process.env;
+    const away = /^@([^:\s]+):(.+)$/su.exec(String(input.open));
+    if (away) {
+      const peer = (deps.remotePeers || []).find((p) => p.id === away[1]);
+      if (!peer || !deps.remoteOpen) return { text: `cannot open ${input.open}: no reachable host named ${away[1]} from this chat`, hits: [], legs: [] };
+      try { return { text: await deps.remoteOpen(peer, away[2]), hits: [], legs: [] }; } catch (error) { return { text: `cannot open ${input.open}: ${away[1]} did not answer (${String(error.message || error).slice(0, 160)})`, hits: [], legs: [] }; }
+    }
     return { text: await openRef(String(input.open), { ...deps, dbPath: deps.webchatPath || webchatDbPath(env), env }), hits: [], legs: [] };
   }
   return startUnifiedSearch(input, deps).done;
@@ -415,6 +461,16 @@ function stage(input, deps) {
     if (r?.ok) { try { partial.set('source', { name: 'source', ok: true, partial: true, ms: r.ms, hits: sourceHits(r, { root: r.root }), note: null, pendingCorpora: r.pending || [] }); } catch { /* the whole leg still comes */ } }
   } } : {}) };
   if (wantPersonal && deps.sourceSearch) fanout.push(['source', () => leg('source', Number(env.TOPHAT_REV6_UNIFY_SOURCE_MS) || 12000, async () => { const r = await deps.sourceSearch(entityRun && ENTITY_SOURCE_WAIT > 0 ? await sourceTerms() : sourceQuery, sourceOpts); if (!r?.ok) throw new Error(`${r?.reason || 'failed'}: ${r?.detail || ''}`); return { hits: sourceHits(r, { root: r.root }), note: (r.notes || []).slice(0, 2).join('; '), extra: r.output }; })]);
+  // The other machine (remote-search.mjs): one leg per peer, bound by its own clock, never among the legs the first block waits for.
+  const remoteMs = Number(env.TOPHAT_REV6_REMOTE_MS) || 9000;
+  if (wantPersonal && features.has('remote') && deps.remoteSearch) {
+    for (const peer of deps.remotePeers || []) {
+      fanout.push([remoteLegName(peer), () => leg(remoteLegName(peer), remoteMs, async () => {
+        const a = await deps.remoteSearch(peer, { query, context, scope: scope === 'web' ? 'personal' : scope, asOf: deps.asOf || null, now: nowIso, exclude: [] });
+        return { hits: remoteHits(a, peer), note: null, extra: { host: a.host, legs: a.legs, fresh: a.fresh, root: a.root } };
+      })]);
+    }
+  }
   if (wantWeb) fanout.push(['web', () => leg('web', 4000, async () => { const r = await deps.webSearch(terms.join(' ') || query, { count: 5 }); if (r?.error && !(r.results || []).length) throw new Error(r.error); return { hits: webHits(r, 5) }; })]);
   else if (features.has('web') && deps.webSearch && wantPersonal) legsToRun.push({ name: 'web', ok: false, skipped: true, ms: 0, hits: [], why: 'personal query' });
   // The legs that leave this thread (memory subprocess, source worker, web request) start before the webchat leg: run
@@ -423,7 +479,7 @@ function stage(input, deps) {
   const settled = new Array(fanout.length), promises = new Array(fanout.length);
   const drop = (l) => { if (deps.dropSource) l.hits = l.hits.filter((h) => !deps.dropSource.test(String(h.source || ''))); return l; };
   for (const i of fanout.map((_, i) => i).sort((a, b) => (fanout[a][0] === 'webchat') - (fanout[b][0] === 'webchat'))) promises[i] = fanout[i][1]().then((l) => { settled[i] = drop(l); return settled[i]; });
-  const view = { nowIso, env, expansion, limit, maxChars, link, query: ownerAsk === query ? query : `${query} (+context)` };
+  const view = { nowIso, env, expansion, limit, maxChars, link, selfLabel: deps.selfLabel || null, get selfFresh() { return deps.selfFresh ? deps.selfFresh() : null; }, query: ownerAsk === query ? query : `${query} (+context)` };
   let full = null;
   const finish = () => {
     if (full) return full;
