@@ -466,7 +466,7 @@ function stage(input, deps) {
   if (wantPersonal && features.has('remote') && deps.remoteSearch) {
     for (const peer of deps.remotePeers || []) {
       fanout.push([remoteLegName(peer), () => leg(remoteLegName(peer), remoteMs, async () => {
-        const a = await deps.remoteSearch(peer, { query, context, scope: scope === 'web' ? 'personal' : scope, asOf: deps.asOf || null, now: nowIso, exclude: [] });
+        const a = await deps.remoteSearch(peer, { query, context, scope: scope === 'web' ? 'personal' : scope, asOf: deps.asOf || null, now: nowIso, exclude });
         return { hits: remoteHits(a, peer), note: null, extra: { host: a.host, legs: a.legs, fresh: a.fresh, root: a.root } };
       })]);
     }
