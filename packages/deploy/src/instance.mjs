@@ -116,8 +116,9 @@ export function resolveInstance(raw, { dir = process.cwd(), home = os.homedir() 
   }
   if (c.intake !== null) {
     const k = c.intake;
-    if (!isObj(k)) throw new Error('instance config: intake is { everySeconds, model, maxSteps?, batch?, budget?, wake? }');
-    for (const key of Object.keys(k)) if (!['everySeconds', 'model', 'maxSteps', 'batch', 'budget', 'wake'].includes(key)) throw new Error(`instance config: unknown key intake.${key}`);
+    if (!isObj(k)) throw new Error('instance config: intake is { everySeconds, consolidateEverySeconds?, model, maxSteps?, batch?, budget?, wake? }');
+    for (const key of Object.keys(k)) if (!['everySeconds', 'consolidateEverySeconds', 'model', 'maxSteps', 'batch', 'budget', 'wake'].includes(key)) throw new Error(`instance config: unknown key intake.${key}`);
+    if (k.consolidateEverySeconds !== undefined && (!Number.isInteger(k.consolidateEverySeconds) || k.consolidateEverySeconds < 1)) throw new Error('instance config: intake.consolidateEverySeconds is the interval between page rebuilds, in whole seconds (omit it for none)');
     if (!Number.isInteger(k.everySeconds) || k.everySeconds < 1) throw new Error('instance config: intake.everySeconds is the interval between intake runs, in whole seconds');
     if (typeof k.model === 'string') { if (!isObj(raw.models?.[k.model])) throw new Error(`instance config: intake.model "${k.model}" names no entry of models`); }
     else if (!isObj(k.model) || typeof k.model.provider !== 'string' || !k.model.provider) throw new Error('instance config: intake.model is the name of a models entry or { provider, model?, baseUrl?, credential?, command? }');

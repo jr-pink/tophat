@@ -30,6 +30,10 @@ test('intake block: validated, unknown keys and inline keys refused, a model ent
   const plan = intakeConfig(c);
   assert.deepEqual(plan.cfg.upkeep.jobs, { intake: { everySeconds: 300 } });
   assert.equal(plan.cfg.upkeep.stateDir, '/home/x/.local/state/tophat/lab/upkeep');
+  // page rebuilds are scheduled only when the instance names an interval
+  assert.throws(() => resolveInstance({ ...base, intake: { everySeconds: 60, consolidateEverySeconds: 0, model: { provider: 'stub' } } }), /consolidateEverySeconds/);
+  const withPages = intakeConfig(resolveInstance({ ...base, scope: { default: 'lab' }, intake: { everySeconds: 60, consolidateEverySeconds: 600, model: { provider: 'stub' } } }, { home: '/home/x', dir: '/etc' }));
+  assert.deepEqual(withPages.cfg.upkeep.jobs, { intake: { everySeconds: 60 }, consolidate: { everySeconds: 600 } });
   assert.deepEqual(plan.cfg.intake.scopes, ['lab']);
   assert.equal(plan.cfg.intake.maxSteps, 3);
   assert.deepEqual(plan.cfg.intake.model, { provider: 'openai', model: 'small', baseUrl: 'https://fast.example/v1', apiKeyEnv: INTAKE_KEY_ENV });

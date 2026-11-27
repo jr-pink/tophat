@@ -105,7 +105,7 @@ export async function askPeer(peer, request, { timeoutMs = REMOTE_MS, env = proc
 // ---- this host's own freshness, for the hosts line ------------------------------------------------------------------------------------
 
 /**
- * { intake, consolidation } of this host's memory store: the newest batch received (any kind) and the newest consolidation (kind push), read straight from
+ * { intake, consolidation } of this host's memory store: the newest batch received (any kind) and the newest consolidation (kind push, or an intake derive batch), read straight from
  * the store read-only (about 80 ms on the 17 GB file; `memory status` counts every table and takes 4 to 5 s, which no search can wait for). Null when the store is unreadable.
  */
 export function dbFreshness(env = process.env) {
@@ -116,7 +116,8 @@ export function dbFreshness(env = process.env) {
     db = new DatabaseSync(path, { readOnly: true });
     db.exec('PRAGMA busy_timeout = 1500');
     const last = db.prepare('SELECT MAX(received_at) AS at FROM batches').get()?.at || null;
-    const push = db.prepare("SELECT MAX(received_at) AS at FROM batches WHERE kind = 'push'").get()?.at || null;
+    // the same definition as the store's own status (push/store.mjs CONSOLIDATION): the heartbeat plane's 'push' batches and an intake instance's derive batches
+    const push = db.prepare("SELECT MAX(received_at) AS at FROM batches WHERE kind = 'push' OR (kind = 'apply' AND id LIKE 'push-%')").get()?.at || null;
     return { intake: last, consolidation: push };
   } catch { return null; } finally { try { db?.close(); } catch { /* read-only handle */ } }
 }

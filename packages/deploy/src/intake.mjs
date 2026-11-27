@@ -36,7 +36,7 @@ function sourceFor(src, c, secretEnv) {
 }
 
 /**
- * The upkeep config for an instance's intake: { upkeep: { stateDir, jobs: { intake } }, intake, hub }, plus the credential
+ * The upkeep config for an instance's intake: { upkeep: { stateDir, jobs: { intake, consolidate? } }, intake, hub }, plus the credential
  * reference of the intake model (resolved by runIntake). Null when the instance file has no intake block.
  */
 export function intakeConfig(c) {
@@ -56,7 +56,7 @@ export function intakeConfig(c) {
     ...(c.intake.batch !== undefined ? { batch: c.intake.batch } : {}),
     ...(c.intake.budget !== undefined ? { budget: c.intake.budget } : {}),
   };
-  return { cfg: { upkeep: { stateDir: path.join(c.paths.state, 'upkeep'), jobs: { intake: { everySeconds: c.intake.everySeconds } } }, intake, hub: c.hub },
+  return { cfg: { upkeep: { stateDir: path.join(c.paths.state, 'upkeep'), jobs: { intake: { everySeconds: c.intake.everySeconds }, ...(c.intake.consolidateEverySeconds ? { consolidate: { everySeconds: c.intake.consolidateEverySeconds } } : {}) } }, intake, hub: c.hub },
     credential, workspace, secretEnv };
 }
 

@@ -44,9 +44,14 @@ registerJob('intake', async ({ store, cfg, deps }) => {
 });
 registerJob('consolidate', async ({ store }) => {
   if (!store.store) return { skipped: 'backend has no local replica' };
-  const dirty = store.store.all('SELECT entity_id FROM pages WHERE dirty=1 LIMIT 500').map((r) => r.entity_id);
+  // Rebuild each dirty page and mark it clean in the same step the store's own push hook does (runner/store/memory.mjs consolidate):
+  // store.page() alone read the page and left dirty=1, so the same 500 were "refreshed" every run and the backlog never fell.
+  const s = store.store;
+  const dirty = s.all('SELECT entity_id, touched_at FROM pages WHERE dirty=1 AND entity_id IN (SELECT id FROM entities WHERE merged_into IS NULL) ORDER BY touched_at LIMIT 500');
   let refreshed = 0;
-  for (const id of dirty) { try { await store.page(id); refreshed++; } catch { /* not visible to this viewer */ } }
+  for (const { entity_id: id, touched_at: touched } of dirty) {
+    try { s.pageFor(id); s.run('UPDATE pages SET dirty=0, updated_at=? WHERE entity_id=? AND touched_at IS ?', [s.now(), id, touched]); refreshed++; } catch { /* not visible to this viewer */ }
+  }
   store.store.db.exec('PRAGMA wal_checkpoint(TRUNCATE); PRAGMA optimize');
   return { dirty: dirty.length, refreshed };
 });

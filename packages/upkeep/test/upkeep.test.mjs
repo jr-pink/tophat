@@ -20,6 +20,8 @@ test('default jobs run on their intervals, write health, back up, rotate; an unc
   const r1 = await runDue(store, cfg, { now: t0 });
   assert.deepEqual(Object.keys(r1), ['heartbeat', 'consolidate', 'health', 'log-rotate', 'backup']);
   assert.equal(r1.heartbeat.derived, 1);
+  assert.ok(r1.consolidate.dirty > 0 && r1.consolidate.refreshed === r1.consolidate.dirty, 'the derive left dirty pages and consolidate rebuilt them');
+  assert.equal(store.store.one('SELECT COUNT(*) AS n FROM pages WHERE dirty=1').n, 0, 'a rebuilt page is marked clean, so the next run does not redo it');
   assert.equal(r1.health.ok, true);
   assert.equal(fs.readdirSync(backupDir).length, 1);
   assert.equal(JSON.parse(fs.readFileSync(path.join(stateDir, 'health.json'), 'utf8')).pending_raw, 0);

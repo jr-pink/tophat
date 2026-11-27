@@ -20,6 +20,9 @@ export const KINDS = ['raw', 'entity', 'note', 'work', 'page'];
 export const ARRIVAL_CLIP_CHARS = 4000;
 export const ARRIVAL_RECORD_OVERHEAD = 120;
 export const FRESH_PICKUP_MINUTES = 30;
+/** A consolidation batch: the albot heartbeat plane writes kind 'push'; a stock instance's intake derive (push/derive.mjs) writes kind 'apply' with id 'push-<pusher>-...'.
+ *  Both acknowledge raw records, so both count for drain health and for 'last consolidation' (keying on kind 'push' alone read an intake instance as stalled forever). */
+export const CONSOLIDATION = "(kind='push' OR (kind='apply' AND id LIKE 'push-%'))";
 export const LOCAL_ONLY_SOURCES = new Set();
 export const LOCAL_ONLY_POLICY = { model: 'deny', publish: 'none', reason: 'first-person source is local-only' };
 export const ELIGIBLE = `(r.occurred_at <= :as_of AND r.available_at <= :as_of AND NOT EXISTS (
@@ -607,11 +610,11 @@ export class Store {
   drainHealth(windowHours = 24, freshHours = 24) {
     const now = Date.parse(this.now());
     const ago = (h) => new Date(now - h * 3600e3).toISOString();
-    const acked = (since) => this.one("SELECT COUNT(*) AS n FROM raw_data WHERE processed_batch IN (SELECT id FROM batches WHERE kind='push' AND received_at >= ?)", [since]).n;
+    const acked = (since) => this.one(`SELECT COUNT(*) AS n FROM raw_data WHERE processed_batch IN (SELECT id FROM batches WHERE ${CONSOLIDATION} AND received_at >= ?)`, [since]).n;
     const minutes = (stamp) => (stamp ? Math.round((now - Date.parse(stamp)) / 6000) / 10 : null);
     const pending = this.one(`SELECT COUNT(*) AS n FROM raw_data r WHERE processed_batch IS NULL AND ${this.allowed} AND ${UNHELD}`).n;
     const window = acked(ago(windowHours)), hour = acked(ago(1));
-    const last = this.one("SELECT received_at FROM batches WHERE kind='push' ORDER BY received_at DESC, rowid DESC LIMIT 1");
+    const last = this.one(`SELECT received_at FROM batches WHERE ${CONSOLIDATION} ORDER BY received_at DESC, rowid DESC LIMIT 1`);
     const newest = this.one(`SELECT MAX(available_at) AS t FROM raw_data r WHERE processed_batch IS NULL AND ${this.allowed} AND ${UNHELD}`).t;
     const waiting = this.one(`SELECT MIN(available_at) AS t FROM raw_data r WHERE processed_batch IS NULL AND ${this.allowed} AND ${UNHELD} AND available_at >= ? AND available_at <= ?`, [ago(freshHours), new Date(now).toISOString()]).t;
     const failed = this.all("SELECT COALESCE(reason,'unknown') AS reason, purpose, COUNT(*) AS n, MAX(at) AS last FROM calls WHERE ok=0 AND at >= ? GROUP BY reason, purpose ORDER BY n DESC", [ago(windowHours)]);
@@ -640,7 +643,7 @@ export class Store {
       sources: this.all(`SELECT source, COUNT(*) AS records, SUM(processed_batch IS NULL AND ${this.allowed} AND ${UNHELD}) AS pending, SUM(NOT ${this.allowed}) AS withheld, MAX(available_at) AS latest FROM raw_data r GROUP BY source`),
       backlog: this.backlog(),
       last_batch: this.one('SELECT id,kind,received_at FROM batches ORDER BY received_at DESC, rowid DESC LIMIT 1'),
-      last_consolidation: this.one("SELECT id,kind,received_at FROM batches WHERE kind='push' ORDER BY received_at DESC,rowid DESC LIMIT 1"),
+      last_consolidation: this.one(`SELECT id,kind,received_at FROM batches WHERE ${CONSOLIDATION} ORDER BY received_at DESC,rowid DESC LIMIT 1`),
       health: this.drainHealth(), model_calls: calls, private_people: Object.keys(this.people).sort() };
   }
 

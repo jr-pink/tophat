@@ -139,8 +139,11 @@ test('freshness: the newest batch and the newest consolidation of the store, cac
   db.exec('CREATE TABLE batches (id TEXT, kind TEXT, received_at TEXT)');
   db.prepare('INSERT INTO batches VALUES (?,?,?)').run('a', 'push', '2026-11-27T10:00:00.000Z');
   db.prepare('INSERT INTO batches VALUES (?,?,?)').run('b', 'context', '2026-11-27T11:00:00.000Z');
+  // an intake instance's derive batch is a consolidation; a hand-written memory_apply batch is not
+  db.prepare('INSERT INTO batches VALUES (?,?,?)').run('push-pinkmatter-intake-webchat/x-3', 'apply', '2026-11-27T10:30:00.000Z');
+  db.prepare('INSERT INTO batches VALUES (?,?,?)').run('alias-restore-1', 'apply', '2026-11-27T10:45:00.000Z');
   db.close();
-  assert.deepEqual(dbFreshness({ TOPHAT_RUNNER_DB: path }), { intake: '2026-11-27T11:00:00.000Z', consolidation: '2026-11-27T10:00:00.000Z' });
+  assert.deepEqual(dbFreshness({ TOPHAT_RUNNER_DB: path }), { intake: '2026-11-27T11:00:00.000Z', consolidation: '2026-11-27T10:30:00.000Z' });
   assert.equal(dbFreshness({ TOPHAT_RUNNER_DB: join(tmp, 'none.sqlite') }), null);
   resetSelfFreshness();
   let reads = 0, t = 0;
