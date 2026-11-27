@@ -63,9 +63,10 @@ test('a peer answer joins the fusion: tagged with its host, refs and opens that 
       { leg: 'webchat', kind: 'chat', ref: 'chat:abc#12', title: 'vance route chat', at: '2026-11-24T10:00:00.000Z', who: 'owner', snippet: 'vance clock is on the mac', cov: 0.9 },
     ] };
   const asked = [];
-  const r = await unifiedSearch({ query: 'vance route ssh' }, base({ remotePeers: [peer], remoteSearch: async (p, req) => { asked.push([p.id, req.query, req.scope]); return answer; } }));
+  const r = await unifiedSearch({ query: 'vance route ssh' }, base({ exclude: ['conv-1', 'sess-1'], remotePeers: [peer], remoteSearch: async (p, req) => { asked.push([p.id, req.query, req.scope, req.exclude]); return answer; } }));
   assert.equal(asked.length, 1);
   assert.equal(asked[0][0], 'albot-mac2');
+  assert.deepEqual(asked[0][3], ['conv-1', 'sess-1'], 'the peer leaves out this very conversation');
   const refs = r.hits.map((h) => h.ref);
   assert.ok(refs.includes('@albot-mac2:notes/vance.md'), refs.join());
   assert.ok(refs.includes('@albot-mac2:chat:abc#12'));
