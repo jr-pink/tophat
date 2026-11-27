@@ -49,6 +49,8 @@ export async function answer(request, { env = process.env, deps = null, started 
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const started = Date.now();
+  // the search runs on unref'd worker threads and timers, so with no stdin open nothing else holds the loop: an await left pending exits 13
+  setInterval(() => {}, 1000);
   try {
     const i = process.argv.indexOf('--b64');
     const raw = i >= 0 ? Buffer.from(process.argv[i + 1] || '', 'base64').toString('utf8') : await new Promise((res) => { let s = ''; process.stdin.on('data', (c) => { s += c; }); process.stdin.on('end', () => res(s)); });

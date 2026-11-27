@@ -166,3 +166,17 @@ test('hostsLine: the host itself, an answered peer with its legs and freshness, 
   assert.match(line, /d still answering/u);
   assert.match(hostsLine([legs[3]], { env: {}, selfLabel: 'h', selfFresh: null, nowIso: NOW }), /h \(this host; freshness unknown\)/u);
 });
+
+test('search-remote.mjs as the door runs it: --b64, no stdin, one JSON line, exit 0 even when the request is empty or the stores are absent', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const script = new URL('../rev6/pull/search-remote.mjs', import.meta.url).pathname;
+  const run = (req) => spawnSync(process.execPath, ['--no-warnings', script, '--b64', Buffer.from(JSON.stringify(req)).toString('base64')], { stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH, HOME: tmp }, encoding: 'utf8', timeout: 20_000 });
+  const empty = run({});
+  assert.equal(empty.status, 0);
+  assert.deepEqual(JSON.parse(empty.stdout.trim()), { remote: 1, ok: false, host: JSON.parse(empty.stdout.trim()).host, error: 'no query' });
+  const none = run({ query: 'vance route', legs: ['memory'] });
+  assert.equal(none.status, 0, none.stderr);
+  const out = parseAnswer(none.stdout);
+  assert.equal(out.ok, true);
+  assert.deepEqual(out.hits, []);
+});
