@@ -29,6 +29,7 @@ import { dirname } from 'node:path';
 import { EXEC_OUTPUT_BYTES, EXEC_TIMEOUT_CAP_MS, EXEC_TIMEOUT_MS, GrantError, GRANT_TTL_MS, WRITE_BYTES, catPath, execCommand, listPath, logCall,
   reverseTunnelArgv, writePath } from './host-grant.js';
 import { doorOf } from './door-work.js';
+import { TOOL_BODY_BYTES } from './host-tools.js';
 
 export const DOOR_PORTS = [47100, 47999]; // the team host's loopback ports a door may take (one per open chat)
 export const TUNNEL_READY_MS = 15_000;
@@ -95,6 +96,14 @@ sys.exit(a["exit"] if isinstance(a.get("exit"), int) else 124)' "$T/out" ;;
   put) [ -n "$2" ] || { echo "usage: door put PATH < local" >&2; exit 2; }; cat > "$T/body"; call PUT "/put?path=$(q "$2")" "$T/body" || err; cat "$T/out"; echo ;;
   ls)  call GET "/ls?path=$(q "$\{2:-.}")" || err; python3 -c 'import json,sys; [print(e) for e in json.load(open(sys.argv[1]))["entries"]]' "$T/out" ;;
   status) call GET /ping || err; cat "$T/out"; echo ;;
+  tool) [ -n "$2" ] || { echo "usage: door tool NAME [JSON]   (the input as an argument, or on stdin)" >&2; exit 2; }
+       if [ $# -ge 3 ]; then IN="$3"; else IN="$(cat)"; fi; [ -n "$IN" ] || IN='{}'
+       python3 -c 'import json,sys; print(json.dumps({"tool":sys.argv[1],"input":json.loads(sys.argv[2])}))' "$2" "$IN" > "$T/body" 2>/dev/null || fail "the tool input is not JSON"
+       call POST /tool "$T/body" || err
+       python3 -c 'import json,sys
+a=json.load(open(sys.argv[1]))
+print(json.dumps({"home":1,"ok":True,"content":a.get("content"),"isError":bool(a.get("isError"))},separators=(",",":")))
+sys.exit(1 if a.get("isError") else 0)' "$T/out" ;;
   *) cat <<'USAGE'
 door run COMMAND...      run on __HOME__ as his user (bash -c); exit code, stdout and stderr come back as its own
                          DOOR_CWD=DIR (default __ROOT__), DOOR_TIMEOUT=SECONDS (default __TIMEOUT__, max __TIMEOUT_CAP__); output cap __OUTPUT_KB__ KB
@@ -102,6 +111,7 @@ door cat PATH > local    read a file of his (relative paths are under __ROOT__, 
 door put PATH < local    write a file of his (replaces it; folders are made)
 door ls [DIR]            list a folder
 door status              which door answers this call (grant, caller)
+door tool NAME [JSON]     run one of his tools with its state kept between calls (browser and credential leases): prints one JSON line {home,ok,content,isError}
 No ids, paths or keys to pass. DOOR_WAIT=SECONDS (default 20) is how long a call keeps retrying while __HOME__ is unreachable.
 USAGE
      ;;
@@ -156,7 +166,8 @@ export function sshScript(target, script, { spawn = spawnProcess, timeoutMs = 20
 /**
  * `grants` is the host-grant.js book; `cwdOf(chatId)` the chat folder; `logPath` the append-only call log; `statePath` the owner-only file the open
  * lines and grants are kept in across restarts (none: nothing is kept). `spawn`, `remote`, `rand`, `now` are injectable for tests; `tunnel: false`
- * serves the door on loopback with no tunnel and no install (tests).
+ * serves the door on loopback with no tunnel and no install (tests). `toolHost` (host-tools.js) serves `POST /tool`: the chat's tools with their state kept
+ * between calls (browser and credential leases), released when the chat's last grant closes; none: the route answers 404.
  *
  * Per grant: open(chat, runtime, host, hooks) mints a grant for the turn his message starts (a message that joins the turn still running reuses its
  * grant). turnEnded(chat, { probe }) says that turn's run has ended here; from then the grant is checked every `pollMs`: it is live while a door
@@ -165,7 +176,7 @@ export function sshScript(target, script, { spawn = spawnProcess, timeoutMs = 20
  * the chat). Only the close kills door commands still running. `hooks` = { probe(grantId), agent(agentId) -> { known, live, grant } }, both asking
  * the team host's ledger (remote-runtime.js); a probe that cannot reach it counts as live.
  */
-export function createHostDoors({ grants, cwdOf, logPath, statePath = null, home = 'his home host', spawn = spawnProcess, remote = (target, script) => sshScript(target, script, { spawn }),
+export function createHostDoors({ grants, cwdOf, logPath, statePath = null, toolHost = null, home = 'his home host', spawn = spawnProcess, remote = (target, script) => sshScript(target, script, { spawn }),
   log = (line) => console.log(line), readyMs = TUNNEL_READY_MS, rand = Math.random, ttlMs = GRANT_TTL_MS, graceMs = GRACE_MS, pollMs = POLL_MS, reconnectMs = RECONNECT_MS,
   now = () => Date.now(), tunnel = true, alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } } } = {}) {
   const lines = new Map();   // chat id -> { chatId, runtime, target, key, server, port, remotePort, child, hooks, tool, starting, retry, up }
@@ -214,7 +225,7 @@ export function createHostDoors({ grants, cwdOf, logPath, statePath = null, home
     stopLocal(d);
     for (const c of d.running) { try { process.kill(-c.pid, 'SIGKILL'); } catch { try { c.kill('SIGKILL'); } catch { /* gone */ } } } // a command outlives no grant
     const line = d.line, last = !openGrants(line).length;
-    if (last) { lines.delete(line.chatId); stopLine(line); }
+    if (last) { lines.delete(line.chatId); stopLine(line); Promise.resolve(toolHost?.close(line.chatId)).catch((e) => log(`[host-door] ${line.chatId}: tool session close failed: ${e?.message || e}`)); }
     if (!persist()) return true; // another server owns the record: leave the team host's files to it
     if (last && tunnel && line.target) remote(line.target, removeScript(line.chatId)).then((r) => { if (!r.ok) log(`[host-door] ${line.chatId}: could not remove the key on ${line.target} (${r.why}); the door is closed here anyway`); });
     log(`[host-door] closed ${d.chatId} grant ${d.grant.id} (${why})`);
@@ -302,6 +313,15 @@ export function createHostDoors({ grants, cwdOf, logPath, statePath = null, home
         if ((req.method === 'PUT' || req.method === 'POST') && url.pathname === '/put') {
           const out = await writePath(g, path, await body(WRITE_BYTES)); line_ = { ...base, op: 'put', path: out.path, bytes: out.bytes, sha256: out.sha256, status: 200 }; return send(200, out);
         }
+        if (req.method === 'POST' && url.pathname === '/tool') {
+          if (!toolHost) throw new GrantError('this door has no tool host', 404);
+          const json = JSON.parse((await body(TOOL_BODY_BYTES)).toString('utf8') || '{}');
+          const input = json.input && typeof json.input === 'object' && !Array.isArray(json.input) ? json.input : {};
+          line_ = { ...base, op: 'tool', tool: String(json.tool || ''), inputKeys: Object.keys(input).slice(0, 20) }; // the name and the keys only: never a value, never a result
+          const out = await toolHost.run(g.chatId, g.root, json.tool, input);
+          line_ = { ...line_, isError: Boolean(out?.isError), status: 200 };
+          return send(200, { ok: true, content: out?.content ?? '', isError: Boolean(out?.isError) });
+        }
         if (req.method === 'POST' && url.pathname === '/run') {
           const raw = await body(64_000);
           const json = /json/iu.test(req.headers['content-type'] || '') ? JSON.parse(raw.toString('utf8') || '{}') : { shell: raw.toString('utf8') };
@@ -315,7 +335,7 @@ export function createHostDoors({ grants, cwdOf, logPath, statePath = null, home
         return send(404, { error: 'not found' });
       } catch (cause) {
         const status = cause instanceof GrantError ? cause.status : (cause instanceof SyntaxError ? 400 : 500);
-        line_ = { ...base, op: url.pathname.slice(1), path, status, error: String(cause?.message || cause).slice(0, 200) };
+        line_ = { ...base, ...(line_?.op === 'tool' ? { tool: line_.tool } : {}), op: url.pathname.slice(1), path, status, error: String(cause?.message || cause).slice(0, 200) };
         return send(status, { error: status === 500 ? `door failed: ${cause?.message || cause}` : cause.message });
       } finally {
         if (line_) logCall(logPath, line_).catch((e) => log(`[host-door] log write failed: ${e.message}`));
@@ -482,6 +502,7 @@ export function createHostDoors({ grants, cwdOf, logPath, statePath = null, home
       for (const c of d.running) { try { process.kill(-c.pid, 'SIGKILL'); } catch { try { c.kill('SIGKILL'); } catch { /* gone */ } } }
     }
     for (const line of lines.values()) stopLine(line);
+    Promise.resolve(toolHost?.closeAll()).catch(() => {});
   }
 
   return {

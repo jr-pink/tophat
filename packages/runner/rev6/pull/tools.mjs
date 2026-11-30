@@ -20,7 +20,7 @@ import { renderMemoryRead, renderMemorySearch, memoryReadBudget } from '../tools
 import { messagesConfigured, messagesToolSpec, messagesText, recentMessages } from '../tools/runner/messages.mjs';
 import { attachmentsConfigured, readDocument, readDocumentToolSpec } from '../tools/runner/attachments.mjs';
 import { createMailTools, mailConfigured, mailToolSpecs } from '../tools/runner/mail.mjs';
-import { HOME_TOOL_NAMES, homeToolSpecs, runHomeTool } from './home-tools.mjs';
+import { HOME_ALL_NAMES, homeToolSpecs, runHomeTool } from './home-tools.mjs';
 import { createWebTools, searchWeb, webConfig, webConfigured, webToolSpecs } from '../tools/runner/web.mjs';
 import { SEARCH_TOOL, unifiedSearch } from './unified-search.mjs';
 import { CHATS_TOOL, chatsTool } from '../../rev5/chats-tool.mjs';
@@ -516,9 +516,15 @@ export function createTools({ db, sessionId, cwd, roots = [], env = process.env,
 
   // A chat that runs here for an owner on his home host (the turn carries a door) is offered the home tools this host does not have, and a call
   // runs the home host's own executor through the door (home-tools.mjs). A tool configured here is never proxied. TOPHAT_REV6_HOME_TOOLS=0 turns it off.
-  const homeLocal = (name) => (name === 'messages_recent' ? messagesConfigured(env) : Boolean(mailTools));
-  const homeWanted = () => (env.TOPHAT_REV6_HOME_TOOLS === '0' || !doorPeer(door?.()) ? [] : HOME_TOOL_NAMES.filter((n) => !homeLocal(n)));
-  for (const name of HOME_TOOL_NAMES) if (!handlers[name]) handlers[name] = (input) => (homeWanted().includes(name) ? runHomeTool(door(), name, input, { env }).then((r) => { if (!r.isError) return r.content; const text = Array.isArray(r.content) ? JSON.stringify(r.content) : String(r.content); try { const o = JSON.parse(text); if (o && typeof o === 'object' && o.error) return o; } catch { /* plain text */ } return { error: text }; }) : { error: `${name} is not available on this host and this turn has no door to the home host` });
+  const browserHere = () => browserConfigured(env) || Boolean(browserFactory);
+  const homeLocal = (name) => (name === 'messages_recent' ? messagesConfigured(env) : name.startsWith('mail_') ? Boolean(mailTools) : name === 'home_read_document' ? false : browserHere());
+  const homeWanted = () => (env.TOPHAT_REV6_HOME_TOOLS === '0' || !doorPeer(door?.()) ? [] : HOME_ALL_NAMES.filter((n) => !homeLocal(n)));
+  const homeText = (r) => { if (!r.isError) return r.content; const text = Array.isArray(r.content) ? JSON.stringify(r.content) : String(r.content); try { const o = JSON.parse(text); if (o && typeof o === 'object' && o.error) return o; } catch { /* plain text */ } return { error: text }; };
+  for (const name of HOME_ALL_NAMES) {
+    const here = handlers[name]; // the browser handlers exist always (and refuse when no browser is configured here); the home route wins only where the tool is not local
+    handlers[name] = (input, call) => (homeWanted().includes(name) ? runHomeTool(door(), name, input, { env }).then(homeText)
+      : here ? here(input, call) : { error: `${name} is not available on this host and this turn has no door to the home host` });
+  }
 
   async function runUnscrubbed(name, input = {}, call = null) {
     if (toolAllowed && !toolAllowed.has(name)) return { content: `${name} is not available in this instance`, isError: true };
@@ -552,7 +558,7 @@ export function createTools({ db, sessionId, cwd, roots = [], env = process.env,
   const forUnify = (spec) => (unified && spec.name === 'memory_apply' ? { ...spec, description: spec.description.replace('First memory_search kind=raw and memory_read to obtain real raw IDs', 'First find real raw IDs with `search` (its memory hits are memory_read refs) and memory_read them') } : spec);
   const specList = () => [...cua.specs, ...(unified ? [SEARCH_TOOL] : []), ...coreSpecs().filter((spec) => !(unified && HIDDEN_BY_UNIFY.has(spec.name))).map(forUnify), CHATS_TOOL, ...(autoskillsDir(env) && env.TOPHAT_RUNNER_AUTOSKILLS !== '0' ? [SKILL_TOOL] : []), ...(attachmentsConfigured(env) ? [readDocumentToolSpec()] : []), ...(askConfigured(env) && !unified ? [sourceSearchSpec()] : []),
     ...(messagesConfigured(env) ? [messagesToolSpec()] : []), ...(mailTools ? mailToolSpecs(env) : []), ...(web ? webToolSpecs() : []), ...(goals ? goalSpecs() : []), ...(chat ? chatSpecs() : []),
-    ...(agents ? agentSpecs() : []), ...(browserConfigured(env) || browserFactory ? browserSpecs(env) : []), ...homeToolSpecs(homeWanted())]
+    ...(agents ? agentSpecs() : []), ...(browserConfigured(env) || browserFactory ? browserSpecs(env) : []), ...homeToolSpecs(homeWanted(), { browserSpecs })]
     .filter((spec) => !(isIncognito(env) && INCOGNITO_TOOLS_OFF.has(spec.name)))
     .filter((spec) => !toolAllowed || toolAllowed.has(spec.name));
   return {
