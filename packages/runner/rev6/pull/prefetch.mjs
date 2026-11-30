@@ -11,6 +11,7 @@ import { contextBlock, memoryBlock } from './context.mjs';
 import { fastSearchEnv } from './harness-v2.mjs';
 import { startUnifiedSearch } from './unified-search.mjs';
 import { linkPeople } from './link.mjs';
+import { autoskillPass } from '../autoskills/router.mjs';
 
 /** Source search is on where the webchat turns it on (TOPHAT_RUNNER_ASK_PATH), as for rev5; the query itself runs in-process. */
 export const askConfigured = (env = process.env) => Boolean(env.TOPHAT_RUNNER_ASK_PATH);
@@ -152,7 +153,7 @@ export async function sourceSearchText(input, { env = process.env, now } = {}) {
  * The three prefetch passes for an owner message, each a promise of a context block (or null) with its timing key.
  * `memory` is the memory-store search (rev5/cli.py); a failed pass says so rather than looking empty.
  */
-export function prefetchPasses(text, saidAt, { env = process.env, now = () => new Date().toISOString(), memorySearch, storeInstalled = false, unified = null } = {}) {
+export function searchPasses(text, saidAt, { env = process.env, now = () => new Date().toISOString(), memorySearch, storeInstalled = false, unified = null } = {}) {
   if (env.TOPHAT_RUNNER_NO_RETRIEVAL === '1') return [];
   // Harness unify: the three passes below are one search, the same one the `search` tool runs (unified-search.mjs), with the owner's
   // previous message as context so a follow-up ("no, the new one we made last week") still has a topic. One block, not three.
@@ -197,4 +198,14 @@ export function prefetchPasses(text, saidAt, { env = process.env, now = () => ne
     }
   }
   return passes;
+}
+
+/** The search passes, plus (when an autoskills folder exists) the skill router's pass: a non-staged pass, so the first request
+ * waits for it within the same hold as the fast search legs and its Skill block lands beside the Search block. */
+export function prefetchPasses(text, saidAt, options = {}) {
+  const passes = searchPasses(text, saidAt, options);
+  if (options.env?.TOPHAT_RUNNER_NO_RETRIEVAL === '1') return passes;
+  let skill = null;
+  try { skill = autoskillPass(text, saidAt, { env: options.env || process.env }); } catch { skill = null; }
+  return skill ? [...passes, ['autoskill_ms', skill]] : passes;
 }

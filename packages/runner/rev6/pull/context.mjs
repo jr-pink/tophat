@@ -10,6 +10,7 @@ import { clockLine, localStamp, withLocalTimes } from '../base/clock.mjs';
 import { cut } from '../base/text.mjs';
 import { renderMemorySearch } from '../tools/runner/memory-render.mjs';
 import { v2Rules } from './harness-v2.mjs';
+import { autoskillsPrompt } from '../autoskills/store.mjs';
 
 export const DATES_RULE = 'Dates: every instant in a tool result comes as ISO UTC with a "_local" rendering in the owner\'s zone beside it. Compare days, and say "today" or "yesterday", only from those local renderings against the owner local time above, never from the UTC date. Name a weekday only from a local rendering or by counting from the owner local time above.';
 /** Not the "<source> hook feedback:" shape: the webchat folds the rest of a turn under that card. */
@@ -141,7 +142,7 @@ export function rootSystem({ cwd, tools, store, goals, agents, baseline, instruc
   return ["You are Tophat, the owner's assistant, running on the rev 5 direct runner inside his webchat.",
     `Working directory: ${cwd}. ${tools.confined ? `Allowed file roots: ${tools.roots.join(', ')}.` : 'Filesystem and shell: this whole machine, as the owner\'s agent (credential stores are sealed and refused by path; the shell environment carries no secret values). Full access is for the task at hand, not for unrelated destructive operations.'}`,
     `Memory store: ${store.installed ? `connected at ${store.db}` : 'not connected on this machine yet; memory_* tools will say so'}.`,
-    ...ROOT_RULES, tools.mail ? MAIL_RULE : null, DATES_RULE, ...ROOT_TAIL, ...(v2 ? v2Rules(v2) : []), goals ? GOAL_RULE : null, agents ? AGENT_RULE : null,
+    ...ROOT_RULES, tools.mail ? MAIL_RULE : null, DATES_RULE, ...ROOT_TAIL, ...(v2 ? v2Rules(v2) : []), goals ? GOAL_RULE : null, agents ? AGENT_RULE : null, autoskillsPrompt(env),
     'Earlier turns may have been compacted into a summary written by a model; the originals are retained in the runner ledger and are not in this context.',
     tools.computerPrompt(), baseline, instructions].filter(Boolean).join('\n');
 }

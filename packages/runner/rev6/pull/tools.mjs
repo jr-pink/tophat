@@ -23,6 +23,7 @@ import { createMailTools, mailConfigured, mailToolSpecs } from '../tools/runner/
 import { createWebTools, searchWeb, webConfig, webConfigured, webToolSpecs } from '../tools/runner/web.mjs';
 import { SEARCH_TOOL, unifiedSearch } from './unified-search.mjs';
 import { CHATS_TOOL, chatsTool } from '../../rev5/chats-tool.mjs';
+import { SKILL_TOOL, autoskillsDir, skillText } from '../autoskills/store.mjs';
 import { linkPeople } from './link.mjs';
 import { readerFailure, warmMemory, warmMemoryCall } from './memory-worker.mjs';
 import { LIST_DOC, LIST_PROPS, listCall } from '../base/memory-list.mjs';
@@ -95,7 +96,7 @@ export const memoryDerivedAllowance = (input = {}) => (input.kind ? undefined : 
 
 export const PARALLEL = new Set(['task_list', 'memory_status', 'memory_search', 'memory_read', 'memory_list', 'read_file', 'read_document', 'list_files', 'search_files', 'source_search', 'web_search', 'web_open', 'web_find', 'job_status', 'job_wait', 'Agent', 'agent_wait', 'agent_list']);
 /** Tools rev6 added; PARALLEL stays byte-equal to rev5's (fuzz.test.mjs). */
-export const PARALLEL_EXTRA = new Set(['search', 'chats']);
+export const PARALLEL_EXTRA = new Set(['search', 'chats', 'skill']);
 export const MUTATING = new Set(['task_update', 'memory_apply', 'write_file', 'shell', 'mail_send', 'browser_acquire', 'browser_navigate', 'browser_click', 'browser_type', 'browser_release', 'credential_fill_login', 'credential_fill_totp']);
 
 // ---- environment and filesystem boundary.
@@ -451,6 +452,8 @@ export function createTools({ db, sessionId, cwd, roots = [], env = process.env,
       return size > max ? `${cut(text, max)}\n[... file is ${size} bytes; showing the first ${max}]` : text;
     },
     async source_search(i) { return sourceSearchText(i, { env, now: clock() }); },
+    // Procedural memory: one slug's SKILL.md from the autoskills folder beside the memory store (autoskills/store.mjs).
+    async skill(i) { return skillText(autoskillsDir(env), i?.slug); },
     async search(i) {
       const deps = searchDeps({ env, sessionId, clock, door: door(), memoryRead: (r) => handlers.memory_read(r), readFile: (p) => handlers.read_file({ path: p }) });
       const out = await unifiedSearch(i, deps);
@@ -526,7 +529,7 @@ export function createTools({ db, sessionId, cwd, roots = [], env = process.env,
   const HIDDEN_BY_UNIFY = new Set(['memory_search', 'source_search']);
   // Under unify the raw ids come from `search` (its memory hits are memory_read refs); the data file stays byte-equal to rev5's text.
   const forUnify = (spec) => (unified && spec.name === 'memory_apply' ? { ...spec, description: spec.description.replace('First memory_search kind=raw and memory_read to obtain real raw IDs', 'First find real raw IDs with `search` (its memory hits are memory_read refs) and memory_read them') } : spec);
-  const specList = () => [...cua.specs, ...(unified ? [SEARCH_TOOL] : []), ...coreSpecs().filter((spec) => !(unified && HIDDEN_BY_UNIFY.has(spec.name))).map(forUnify), CHATS_TOOL, ...(attachmentsConfigured(env) ? [readDocumentToolSpec()] : []), ...(askConfigured(env) && !unified ? [sourceSearchSpec()] : []),
+  const specList = () => [...cua.specs, ...(unified ? [SEARCH_TOOL] : []), ...coreSpecs().filter((spec) => !(unified && HIDDEN_BY_UNIFY.has(spec.name))).map(forUnify), CHATS_TOOL, ...(autoskillsDir(env) && env.TOPHAT_RUNNER_AUTOSKILLS !== '0' ? [SKILL_TOOL] : []), ...(attachmentsConfigured(env) ? [readDocumentToolSpec()] : []), ...(askConfigured(env) && !unified ? [sourceSearchSpec()] : []),
     ...(messagesConfigured(env) ? [messagesToolSpec()] : []), ...(mailTools ? mailToolSpecs(env) : []), ...(web ? webToolSpecs() : []), ...(goals ? goalSpecs() : []), ...(chat ? chatSpecs() : []),
     ...(agents ? agentSpecs() : []), ...(browserConfigured(env) || browserFactory ? browserSpecs(env) : [])]
     .filter((spec) => !(isIncognito(env) && INCOGNITO_TOOLS_OFF.has(spec.name)))
