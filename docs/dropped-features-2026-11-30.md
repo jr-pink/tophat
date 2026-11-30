@@ -111,3 +111,38 @@ upload `reservePaths` in Composer.svelte, sw-cache.js, reader-*, notes-*, panels
   only the chat text and the albot3 spec list were used as the checklist. A fix-by-fix pass needs the albot2 knowledge graph
   (`~/projects/albot2/knowledge/memory`) read in full.
 - Whether albot-mac2's brief delivery and the "albot6 only" jobs are running correctly was not tested; only their LaunchAgent labels were seen.
+
+## 6. albot2 fixes (owner-requested), checked against tophat
+
+Source of the list: the albot2 knowledge index `knowledge/memory/indexes/titles.md` on albot-mac2 (482 KB; about 60 titles matching "fix/regress" plus webchat words were read), plus the 2026-09-25 owner message in chat d9509130 ("why do we keep dropping these fixes that happened in Albot2 ... full feature parity"). The categorization subagent that message asked for left no findable report (no `albot2-parity-audit` file found under `~/.local/share/albot3`; the memory entity naming it has no readable body). Method for each row: grep for a symbol or behaviour in `~/tophat/packages/webchat/src`, `packages/runner/rev6` and `packages/webchat/test`. "Present" means the code for the behaviour exists. It does NOT mean the albot2 regression test exists: tophat has 19 webchat tests against albot2/albot3's roughly 118 Playwright specs, and none of the specs below were run. Nothing here was verified in a browser.
+
+### Present in tophat code (behaviour found by grep)
+
+| albot2 fix (title id) | Evidence in tophat |
+|---|---|
+| Typed prompt must not be lost when the server is down: persist before attempt (01MANEVERLOSEUSERDATA, 01MAWEBCHATINTERRUPTREPLAY) | `ui/Composer.svelte` outbox note ("N messages waiting to send"), `ui/RetryNotice.svelte` keeps the action in the outbox, `core/host-notes.js` offline-first outbox. Whether the send path writes synchronously to localStorage as albot2 required: unverified. |
+| First-token watchdog that does not kill a healthy cold start (01MEATHIRTYSECONDFIRSTTOKENBAR..., 01MBCHECKEDMACHINE...) | `server/session-machine.js`: `DEADLINES.FIRST_OUTPUT` 120 s base, `firstOutputMs()` grows it up to `FIRST_OUTPUT_MAX` 600 s. |
+| Whisper servers must not leak or double-spawn (owner 2026-09-25; 01MGNTHEHARNESSWASSPAWNINGTHELEAKEDSERVERS...) | `services/voice/server/whisper-service.js`: `spawned` map, `alreadyStarting(port)`, `reapUnserving()` (kills a server that never answered, not one that does), fixed `FINAL_PORT` 8824 and `LIVE_PORT` 8825, a comment about test-spawned servers. |
+| Live dictation preview every 250 ms with a two-tier (live then accurate) decode (01MEDICTATIONWAITEDONADECODE...) | `services/voice/core/dictation-window.js` `PARTIAL_MS = 250`, `ui/DictationMic.svelte` `pollPartial`, `core/dictation.js` (live words land, clip upload follows), `core/dictation-health.js`. Cadence under load is not measured. |
+| Drop a document anywhere in a chat pane attaches it (01MCDROPANYWHEREAWAITSDEPLOY) | `ui/ChatPane.svelte:1268` passes `dropZone={paneEl}` to `Composer.svelte`, which attaches dragenter/over/drop to that zone. |
+| Newest-N window plus an explicit way back to older events (01MDACAPPEDREADMUSTSAYWHICHENDITKEEPS) | `core/conversation-window.js`, "load earlier" in `core/reducer.js` and `client/replica.js`. |
+| Event stream that dies must resume, not drop queued replies (01MGTHEREPEATEDQUESTIONWASADROPPEDSSESTREAM...) | `server/live-feed.js` cursor `<boot>:<n>` with Last-Event-ID, `engine/core.js` EventSource with resume from the store's high mark. |
+| Two compactions must not queue (albot2 compaction-queue spec) | `server/session-machine.js:431` flags "two compactions queued". |
+| Markdown heading and list block splitting (01MAMARKDOWNHEADINGBLOCK) | `core/markdown.js` and `core/markdown.test.js`. |
+| Fold state is the reader's decision and survives (albot2 fold fixes) | `ui/ChatPane.svelte` fold ids read back, `ui/Transcript.svelte` `foldedIds`; `NotesEditor.svelte` "the motion is only ever the toggle's, never his reader's". The specific rule "never fold the tool-call under a reading user" (01MBFOLDWAITSFORTHEREADER): unverified. |
+
+### Missing or unverified in tophat (what to do first)
+
+1. **Regression specs for all of the above.** albot2 specs with no counterpart in tophat: `leaks.spec`, `soak.spec`, `leak-probe.mjs`, `hidden-backlog.spec`, `cold-boot.spec`, `nightly-latency-interaction.spec`, `ring-direction.spec`, `compaction-queue.spec`, `scroll-stability.spec`, `sidebar-order.spec`, `sidechat-*.spec`, `emacs-keys.spec`, `mid-turn-delivery.spec`, `hook-fold.spec`, `new-chat-idempotent.spec`. Every fix above can silently regress again, which is the owner's complaint.
+2. **Idle-tab leak guard** (01MGTHEFOLDBUDGETFIXISCOMMITTEDANDWANTSAFRESHBUILDSOAK): albot2 found a fold budget counting items while the per-event id set grows unchecked. I found no fold budget in tophat and no soak or leak probe. Unverified whether the bug exists in tophat's reducer.
+3. **Scroll-correction self-read** (01MDACORRECTIONTHATFIRESITSOWNREAD..., 01MCTHEBANDWASACONSTANT...): the follow band is `core/follow.js`; I did not check that it samples height instead of a fixed 120 px band or guards its own scrollTop write. Unverified.
+4. **Backdrop-filter containing block trap** (01MCBACKDROPFILTERTRAPSFIXED): `backdrop-filter: blur(12px)` is used by `NotesBar.svelte`, `ChatHeader.svelte`, `Composer.svelte`. A `position: fixed` click-out nested inside one of them would be clipped to it. I did not check for such a nesting.
+5. **Escape on a margin note must clear the selection and focus the composer** (01MDESCAPECLEAREDTHEBOX...): `ChatPane.svelte` calls `removeAllRanges()` in several places; the exact Escape path was not traced.
+6. **Caret with three tiers: starting / child up / streaming** (01MDONECARETCANNOTSAYWHICHHOPISSLOW): tophat's run states are `queued, starting, thinking, running`; whether the caret distinguishes "child up" from "streaming" was not checked.
+7. **Interaction budget: something visible within 200 ms of any input** (owner 2026-09-25): no budget spec in tophat; `client/interaction.js` records `over_budget` handlers, which measures but does not gate. This is the owner's stated rule.
+8. **Scheduled/hot-swap webchat deploy that fixes and relaunches instead of skipping** (01MCWEBCHATNIGHTLYRESTARTOWNER, 01MEDEPLOYNEEDSARESTARTNOTAHOTSWAP): `server/code-shape.js` has the hot-swap shape check; the 04:00 deploy job and its red-suite behaviour live in albot3/albot6, not in tophat. Not verified on pinkbot.
+9. **Gmail 404 double-read, queue-head poison handling, Finder sidebar entry, Beeper WeChat**: these are albot3 or personal-pipeline items, not tophat product; they run as albot6 extensions on albot-mac2 if at all.
+
+### Not done in this pass
+- The roughly 5,000 albot2 commits and the 4.6 MB `findings.md` were not read; only title-level fix lines were. A complete list of every owner request needs an index of owner messages across albot2 chats, which I did not build.
+- No spec was run and no browser was driven.
