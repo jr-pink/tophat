@@ -142,6 +142,28 @@ test('read_document on a PNG returns the image itself as a block the model sees'
   assert.match(text, /TOPHAT/, 'the OCR spans are still there');
 });
 
+test('view_image on a PNG puts the image inside the tool_result of the next model request', { skip: darwin }, async (t) => {
+  const dir = home(t), target = join(dir, 'uploads', 'shot.png');
+  copyFileSync(PNG, target);
+  const bodies = [];
+  const fake = await startFakeProvider({ reply: (body) => {
+    bodies.push(body);
+    return bodies.length === 1 ? toolReply('view_image', { path: target, max_edge: 400 }) : textReply('looked');
+  } });
+  t.after(() => fake.close());
+  const p = drive(t, dir, fake);
+  await p.until((l) => l.some((x) => x.subtype === 'init'), 'init');
+  p.say('view the screenshot in uploads');
+  await p.until((l) => l.some((x) => x.type === 'result'), 'result', 60000);
+  assert.ok(bodies[0].tools.some((x) => x.name === 'view_image'), 'the tool is offered to the model');
+  const seen = imagesIn(bodies[1]);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].where, 'tool_result');
+  assert.equal(seen[0].b.source.media_type, 'image/jpeg');
+  const result = bodies[1].messages.at(-1).content.find((b) => b.type === 'tool_result');
+  assert.match(result.content.find((c) => c.type === 'text').text, /showing \d+x\d+ JPEG/);
+});
+
 test('read_document extracts the text of a small PNG (local OCR, darwin)', { skip: darwin }, async (t) => {
   const dir = home(t), target = join(dir, 'uploads', 'words.png');
   copyFileSync(PNG, target);

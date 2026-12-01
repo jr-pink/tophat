@@ -19,6 +19,7 @@ import { sharedSecretIndex } from '../base/redact.mjs';
 import { renderMemoryRead, renderMemorySearch, memoryReadBudget } from '../tools/runner/memory-render.mjs';
 import { messagesConfigured, messagesToolSpec, messagesText, recentMessages } from '../tools/runner/messages.mjs';
 import { attachmentsConfigured, readDocument, readDocumentToolSpec } from '../tools/runner/attachments.mjs';
+import { viewImage, viewImageToolSpec } from '../tools/runner/view-image.mjs';
 import { createMailTools, mailConfigured, mailToolSpecs } from '../tools/runner/mail.mjs';
 import { HOME_ALL_NAMES, homeToolSpecs, runHomeTool } from './home-tools.mjs';
 import { createWebTools, searchWeb, webConfig, webConfigured, webToolSpecs } from '../tools/runner/web.mjs';
@@ -95,7 +96,7 @@ export function validateSpecs(specs) {
 // too).
 export const memoryDerivedAllowance = (input = {}) => (input.kind ? undefined : Math.max(5, Math.ceil(Number(input.limit ?? 10) / 2)));
 
-export const PARALLEL = new Set(['task_list', 'memory_status', 'memory_search', 'memory_read', 'memory_list', 'read_file', 'read_document', 'list_files', 'search_files', 'source_search', 'web_search', 'web_open', 'web_find', 'job_status', 'job_wait', 'Agent', 'agent_wait', 'agent_list']);
+export const PARALLEL = new Set(['task_list', 'memory_status', 'memory_search', 'memory_read', 'memory_list', 'read_file', 'read_document', 'view_image', 'list_files', 'search_files', 'source_search', 'web_search', 'web_open', 'web_find', 'job_status', 'job_wait', 'Agent', 'agent_wait', 'agent_list']);
 /** Tools rev6 added; PARALLEL stays byte-equal to rev5's (fuzz.test.mjs). */
 export const PARALLEL_EXTRA = new Set(['search', 'chats', 'skill']);
 export const MUTATING = new Set(['task_update', 'memory_apply', 'write_file', 'shell', 'mail_send', 'browser_acquire', 'browser_navigate', 'browser_click', 'browser_type', 'browser_release', 'credential_fill_login', 'credential_fill_totp']);
@@ -417,6 +418,13 @@ export function createTools({ db, sessionId, cwd, roots = [], env = process.env,
       catch (error) { return { error: error.message, ...(error.current ? { current: error.current } : {}) }; }
     },
     ...(messagesConfigured(env) ? { async messages_recent(i) { const out = recentMessages(i, env, clock()); return out.error ? out : messagesText(out, env); } } : {}),
+    async view_image(i) {
+      const r = viewImage(i, { env, cwd, checkPath: (p, at) => boundary.check(p, at) });
+      if (r.error) return { error: r.error };
+      const res = { image: r.text, width: r.width, height: r.height, bytes: r.bytes, original: r.original };
+      res[RESULT_BLOCKS] = [r.block];
+      return res;
+    },
     ...(attachmentsConfigured(env) ? { async read_document(i) { return withImage(await readDocument(i, { env, cwd, checkPath: (p, at) => boundary.check(p, at) }), env); } } : {}),
     ...(mailTools ? { mail_search: (i) => mailTools.mail_search(i), mail_read: (i) => mailTools.mail_read(i), mail_send: (i) => mailTools.mail_send(i) } : {}),
     ...(goals ? goalHandlers(goals) : {}),
@@ -557,7 +565,7 @@ export function createTools({ db, sessionId, cwd, roots = [], env = process.env,
   const HIDDEN_BY_UNIFY = new Set(['memory_search', 'source_search']);
   // Under unify the raw ids come from `search` (its memory hits are memory_read refs); the data file stays byte-equal to rev5's text.
   const forUnify = (spec) => (unified && spec.name === 'memory_apply' ? { ...spec, description: spec.description.replace('First memory_search kind=raw and memory_read to obtain real raw IDs', 'First find real raw IDs with `search` (its memory hits are memory_read refs) and memory_read them') } : spec);
-  const specList = () => [...cua.specs, ...(unified ? [SEARCH_TOOL] : []), ...coreSpecs().filter((spec) => !(unified && HIDDEN_BY_UNIFY.has(spec.name))).map(forUnify), CHATS_TOOL, ...(autoskillsDir(env) && env.TOPHAT_RUNNER_AUTOSKILLS !== '0' ? [SKILL_TOOL] : []), ...(attachmentsConfigured(env) ? [readDocumentToolSpec()] : []), ...(askConfigured(env) && !unified ? [sourceSearchSpec()] : []),
+  const specList = () => [...cua.specs, ...(unified ? [SEARCH_TOOL] : []), ...coreSpecs().filter((spec) => !(unified && HIDDEN_BY_UNIFY.has(spec.name))).map(forUnify), CHATS_TOOL, ...(autoskillsDir(env) && env.TOPHAT_RUNNER_AUTOSKILLS !== '0' ? [SKILL_TOOL] : []), ...(attachmentsConfigured(env) ? [readDocumentToolSpec()] : []), viewImageToolSpec(), ...(askConfigured(env) && !unified ? [sourceSearchSpec()] : []),
     ...(messagesConfigured(env) ? [messagesToolSpec()] : []), ...(mailTools ? mailToolSpecs(env) : []), ...(web ? webToolSpecs() : []), ...(goals ? goalSpecs() : []), ...(chat ? chatSpecs() : []),
     ...(agents ? agentSpecs() : []), ...(browserConfigured(env) || browserFactory ? browserSpecs(env) : []), ...homeToolSpecs(homeWanted(), { browserSpecs })]
     .filter((spec) => !(isIncognito(env) && INCOGNITO_TOOLS_OFF.has(spec.name)))
