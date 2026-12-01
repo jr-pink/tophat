@@ -443,6 +443,19 @@ def case_samesite_nested_fill():
           'exit %d value %r %s' % (code, got, err[-200:].replace('\n', ' ')))
 
 
+def case_samesite_read_through_frames():
+    """text/html take `IFRAME >>> ELEMENT` chains too (Amazon add-card widget, 2026-11-20: the form is a cross-origin
+    iframe holding same-origin frames, and `text` could only read the page)."""
+    samesite_page()
+    code, out, err = job('html', '#pay-outer >>> #direct')
+    check('html reads an element through a same-process outer frame',
+          code == OK_EXIT and 'id="direct"' in out and out.startswith('<input'),
+          'exit %d %s %s' % (code, out[:80], err[-200:].replace('\n', ' ')))
+    code, out, err = job('text', '#pay-outer >>> body')
+    check('text reads the body of a frame, not the page',
+          code == OK_EXIT and 'outer frame (127.0.0.1:8913' in out and 'Same-process outer frame' not in out, 'exit %d %r %s' % (code, out[:80], err[-200:].replace('\n', ' ')))
+
+
 def case_samesite_direct_field():
     samesite_page()
     code, out, err = job('fill', '#pay-outer >>> #direct', 'DIRECT')
@@ -480,7 +493,7 @@ CASES = [case_frame_map, case_url_ambiguity, case_fill_identical_urls, case_fill
          case_dom_click_vs_tap, case_covered_element, case_nested_frame, case_legacy_frame_target,
          case_shadow_frame_map, case_shadow_fill_through_frame, case_shadow_frame_target_click,
          case_shadow_elements,
-         case_samesite_nested_fill, case_samesite_direct_field, case_samesite_point_tap_map, case_samesite_errors,
+         case_samesite_nested_fill, case_samesite_read_through_frames, case_samesite_direct_field, case_samesite_point_tap_map, case_samesite_errors,
          case_default_job_name, case_auto_claim, case_job_reaper]
 
 

@@ -39,7 +39,7 @@ import { TOOL_ALIASES, aliasInput, clipHeadTail, describeTools, fastSearchEnv, h
 
 const REPO = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 export const RESULT_CHARS = 30_000;
-const FILE_BYTES = 200_000, SHELL_MS = 120_000, JOB_OUTPUT_CHARS = 200_000, MEMORY_MS = 60_000;
+const FILE_BYTES = 200_000, SHELL_MS = 120_000, SHELL_AUTOBG_MS = 10_000, JOB_OUTPUT_CHARS = 200_000, MEMORY_MS = 60_000;
 // The serving process's own listen settings: the webchat's PORT reached every tool shell, so a dev server or a test
 // harness the model started tried to bind the webchat's port. Tools pick their own.
 const SERVER_ENV = /^PORT$/;
@@ -248,11 +248,11 @@ export function createJobs(db, { sessionId, cwd, env = process.env, now = () => 
       child.unref();
       return { job_id: id, status: 'running', pid: child.pid ?? null };
     },
-    adopt(tool, input, promise) {
-      const id = newId(), entry = { child: null, waiters: [], done: false };
+    adopt(tool, input, promise, child = null) {
+      const id = newId(), entry = { child, waiters: [], done: false };
       insert(id, tool, input, null);
       live.set(id, entry);
-      Promise.resolve(promise).then((r) => [r?.isError ? 'failed' : 'done', r?.isError ? 1 : 0, Array.isArray(r?.content) ? JSON.stringify(r.content) : String(r?.content ?? '')],
+      Promise.resolve(promise).then((r) => [entry.cancelled ? 'cancelled' : r?.isError ? 'failed' : 'done', r?.isError ? 1 : 0, Array.isArray(r?.content) ? JSON.stringify(r.content) : String(r?.content ?? '')],
         (error) => ['failed', 1, `[the backgrounded ${tool} call threw: ${error?.message || error}]`]).then(([s, c, o]) => settle(id, entry, s, c, o.slice(-JOB_OUTPUT_CHARS)));
       return { job_id: id, status: 'running', pid: null };
     },
@@ -469,9 +469,13 @@ export function createTools({ db, sessionId, cwd, roots = [], env = process.env,
     async shell(i) {
       const at = i.cwd ? boundary.check(i.cwd, cwd) : cwd;
       if (i.background) return jobs.start('shell', i, i.command, at);
-      return new Promise((done) => {
-        const timeout = Math.min(i.timeout_ms || SHELL_MS, 600_000);
-        const child = runForeground(i.command, { cwd: at, env: scrubbedEnv(env), timeout }, (error, stdout, stderr) => {
+      // A foreground command still running after SHELL_AUTOBG_MS becomes a background job ("backgrounded as job_..."), as in the Claude CLI
+      // harness's 10 s patience; the turn goes on and the result is delivered at the next boundary. TOPHAT_SHELL_AUTOBG_MS=0 turns it off.
+      const autoBgMs = Number.isFinite(Number(env.TOPHAT_SHELL_AUTOBG_MS)) && env.TOPHAT_SHELL_AUTOBG_MS !== undefined && env.TOPHAT_SHELL_AUTOBG_MS !== '' ? Number(env.TOPHAT_SHELL_AUTOBG_MS) : SHELL_AUTOBG_MS;
+      let childRef = null;
+      const running = new Promise((done) => {
+        const timeout = Math.min(i.timeout_ms || (autoBgMs > 0 ? 600_000 : SHELL_MS), 600_000);
+        const child = childRef = runForeground(i.command, { cwd: at, env: scrubbedEnv(env), timeout }, (error, stdout, stderr) => {
           foreground.delete(child);
           if (v2Shell) return done(shellText({ stdout, stderr, code: error ? (error.code ?? 1) : 0, killedAfter: error?.killed && !child.interrupted ? timeout : null, interrupted: Boolean(child.interrupted), command: i.command },
             { max: RESULT_CHARS, spillDir: spillDir(), name: `${Date.now()}-shell`, clipper: v2Clip ? null : (text, n) => clip(text, n) }));
@@ -482,6 +486,16 @@ export function createTools({ db, sessionId, cwd, roots = [], env = process.env,
         });
         foreground.add(child);
       });
+      if (!(autoBgMs > 0)) return running;
+      const BG = Symbol('autobg');
+      let timer;
+      const first = await Promise.race([running, new Promise((r) => { timer = setTimeout(() => r(BG), autoBgMs); timer.unref?.(); })]);
+      clearTimeout(timer);
+      if (first !== BG) return first;
+      foreground.delete(childRef);
+      const asCall = (r) => (r && typeof r === 'object' && !Array.isArray(r) ? { content: JSON.stringify(r), isError: Boolean(r.error || (typeof r.exit_code === 'number' && r.exit_code !== 0)) } : { content: r, isError: false });
+      const job = jobs.adopt('shell', i, running.then(asCall), childRef);
+      return `backgrounded as ${job.job_id} after ${autoBgMs / 1000}s; still running, result arrives later (job_status, job_wait, job_cancel)`;
     },
     async job_status(i) { return jobText(jobs.status(i.job_id), env); },
     async job_wait(i) { return jobText(await jobs.wait(i.job_id, i.timeout_ms ?? 30_000), env); },

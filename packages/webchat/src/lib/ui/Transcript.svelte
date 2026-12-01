@@ -1,5 +1,5 @@
 <script>
-  import { tick, setContext } from 'svelte';
+  import { tick, setContext, untrack } from 'svelte';
   import { slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import Activity from './Activity.svelte';
@@ -11,7 +11,7 @@
   import ToolRun from './ToolRun.svelte';
   import { isOpen, toggleOpen, useChat } from './disclosure.svelte.js';
   import { groupHooks } from '$lib/core/hooks.js';
-  import { groupToolRuns } from '$lib/core/toolruns.js';
+  import { foldedRunIds, groupToolRuns, heldFolds } from '$lib/core/toolruns.js';
   import { COLLAPSE_ABOVE, backgroundedRunning, tickDeadline } from '$lib/core/toolpatience.js';
   import { AT_END, followBand, leftEndWhileFollowing } from '$lib/core/follow.js';
   import { traceReading } from './reading-trace.svelte.js';
@@ -110,12 +110,24 @@
     return ids;
   });
 
+  // Nothing folds under a reader who is away from the end (a known regression). Near the bottom a fold
+  // removes more height than the document has left below him, the browser clamps scrollTop to the new maximum, and he is
+  // thrown to the end. `frozenFolds` snapshots the runs already folded when the end leaves the screen (the zero-margin
+  // `pinned` observer below, not the 120px `atBottom`: that band is where he reads); every run that would fold for the first
+  // time is held as cards, every run already folded stays folded. The freeze lifts when he is back at the end.
+  let frozenFolds = $state(null);
   const rows = $derived.by(() => {
+    const held = frozenFolds ? heldFolds(baseRows, frozenFolds) : [];
     const kept = [highlightItemId, streamingItemId, scrollToItemId].filter((id) => id && foldedIds.has(id));
-    return groupHooks(kept.length ? groupToolRuns(flowing, { keep: new Set(kept) }) : baseRows);
+    const keep = [...kept, ...held];
+    return groupHooks(keep.length ? groupToolRuns(flowing, { keep: new Set(keep) }) : baseRows);
   });
 
   let pinned = $state(true);
+  $effect(() => {
+    if (pinned) frozenFolds = null;
+    else if (!untrack(() => frozenFolds)) frozenFolds = untrack(() => foldedRunIds(baseRows));
+  });
   $effect(() => {
     if (!bottom || !scroller) return;
     const watch = new IntersectionObserver(([entry]) => { pinned = entry.isIntersecting; }, { root: scroller });

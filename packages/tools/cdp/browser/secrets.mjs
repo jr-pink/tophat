@@ -13,7 +13,7 @@ import { envGet, homeOf } from '../../lib/paths.mjs';
 import { CdpError, evaluate, jobsDir, loadJob, saveJob } from './kernel.mjs';
 
 export const CHAT_HOSTS = ['discord.com', 'discordapp.com', 'web.whatsapp.com', 'whatsapp.com', 'slack.com', 'messenger.com', 'telegram.org',
-  'signal.org', 'mail.google.com', 'outlook.live.com', 'outlook.office.com', 'claude.ai', 'chatgpt.com', 'openai.com', 'gemini.google.com',
+  'signal.org', 'mail.google.com', 'outlook.live.com', 'outlook.office.com', 'claude.ai', 'chatgpt.com', 'chat.openai.com', 'gemini.google.com',
   'x.com', 'twitter.com', 'reddit.com', 'imessage', 'beeper'];
 /** CHAT_HOSTS plus the hosts named in TOPHAT_CDP_CHAT_HOSTS (comma separated): an instance's own chat app belongs on the list. */
 export const chatHosts = (env = process.env) => [...CHAT_HOSTS, ...String(envGet(env, 'TOPHAT_CDP_CHAT_HOSTS') || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean)];
@@ -66,13 +66,22 @@ export function fetchVaultSecret(spec, env = process.env) {
   const bin = named || process.execPath;
   const lead = named ? [] : [fileURLToPath(new URL('../../bin/tophat-pass.mjs', import.meta.url))];
   // A dotted field (card billing_address.postal_code) walks the JSON secret in process; tophat-pass reads one level only.
-  const dotted = field.includes('.') && field !== 'totp';
+  // Derived expiry parts (exp_month "MM", exp_year "YYYY", exp_year2 "YY") are computed in process from the JSON field `exp` ("MM/YY"),
+  // so a month/year <select> can be driven without anyone reading the secret.
+  const derived = ['exp_month', 'exp_year', 'exp_year2'].includes(field);
+  const dotted = (field.includes('.') && field !== 'totp') || derived;
   const argv = field === 'totp' ? ['totp', entry] : ['get', entry, '--raw', '-n', ...(field && !dotted ? ['--field', field] : [])];
   const r = spawnSync(bin, [...lead, ...argv], { encoding: 'utf8', timeout: 30000, env });
   if (r.error) throw usage(`could not run tophat-pass for ${entry}: ${r.error.code || r.error.name}`);
   if (r.status !== 0 || !r.stdout) throw usage(`tophat-pass could not read ${spec} (exit ${r.status ?? -1}); nothing was typed`);
   if (dotted) {
     let o; try { o = JSON.parse(r.stdout); } catch { throw usage(`${entry} is not a JSON secret, so ${field} cannot be read; nothing was typed`); }
+    if (derived) {
+      const m = /^\s*(\d{1,2})\s*\/\s*(\d{2}|\d{4})\s*$/.exec(String(o?.exp ?? ''));
+      if (!m) throw usage(`${entry} has no exp in MM/YY form, so ${field} cannot be derived; nothing was typed`);
+      const yyyy = m[2].length === 2 ? `20${m[2]}` : m[2];
+      return field === 'exp_month' ? m[1].padStart(2, '0') : field === 'exp_year' ? yyyy : yyyy.slice(2);
+    }
     const v = field.split('.').reduce((x, k) => (x && typeof x === 'object' ? x[k] : undefined), o);
     if (v == null || typeof v === 'object') throw usage(`${entry} has no field ${field}; nothing was typed`);
     return String(v);
@@ -108,7 +117,7 @@ export function checkSecretDestination(url, expect) {
   const host = hostOf(url);
   // Owner-authorized exception: the env var names exact hosts, set per command, never persistent.
   const allowed = String(envGet(process.env, 'TOPHAT_CDP_SECRET_HOST_ALLOW') || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
-  if (!allowed.includes(host)) for (const chat of chatHosts()) if (host.includes(chat)) throw hijack(`refusing: the tab is on ${host}, a chat/mail/AI site; secrets are never typed there. Nothing was typed.`);
+  if (!allowed.includes(host)) for (const chat of chatHosts()) if (chat.includes('.') ? (host === chat || host.endsWith('.' + chat)) : host.includes(chat)) throw hijack(`refusing: the tab is on ${host}, a chat/mail/AI site; secrets are never typed there. Nothing was typed.`);
   if (!String(url || '').startsWith(expect) || originOf(url) !== eo) throw hijack(`refusing: the tab is on ${String(url || '').slice(0, 90)}, not the expected ${expect}. Nothing was typed.`);
 }
 export const secretExpectation = (a, job) => a.expect_url || job?.expectPrefix || null;

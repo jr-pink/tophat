@@ -106,6 +106,16 @@ test('vault fetch through a fake tophat-pass; failure never forwards its stderr'
   assert.equal(S.fetchVaultSecret('ok-entry', { ...process.env, TOPHAT_CDP_PASS_BIN: fake }), FAKE);
   assert.throws(() => S.fetchVaultSecret('bad-entry', { ...process.env, TOPHAT_CDP_PASS_BIN: fake }), (e) => !e.message.includes(FAKE) && e.code === 1);
 });
+test('derived expiry fields come from a JSON card secret in process (synthetic card)', () => {
+  const dir = tmp(), fake = path.join(dir, 'tophat-pass');
+  fs.writeFileSync(fake, `#!/bin/sh\nprintf '%s' '{"number":"4000000000000002","exp":"07/29","cvc":"123"}'\n`, { mode: 0o755 });
+  const env = { ...process.env, TOPHAT_CDP_PASS_BIN: fake };
+  assert.equal(S.fetchVaultSecret('card:exp_month', env), '07');
+  assert.equal(S.fetchVaultSecret('card:exp_year', env), '2029');
+  assert.equal(S.fetchVaultSecret('card:exp_year2', env), '29');
+  fs.writeFileSync(fake, `#!/bin/sh\nprintf '%s' '{"exp":"soon"}'\n`, { mode: 0o755 });
+  assert.throws(() => S.fetchVaultSecret('card:exp_month', env), (e) => /MM\/YY/.test(e.message) && !e.message.includes('soon'));
+});
 test('parseKey, urlDrift, sanitizeJobName, looksLikeTarget match the Python twin', async () => {
   const keys = (g) => [`${g.bool() ? g.pick(['Shift+', 'Ctrl+', 'Meta+', 'Cmd+', 'Alt+', 'shift+ctrl+']) : ''}${g.pick(['a', 'Z', '5', '.', 'Enter', 'tab', 'ArrowUp', 'Space', 'PageDown', 'esc', 'é', 'F5', '+', 'Up'])}`];
   const urls = ['https://a.com/x/y', 'https://a.com/z', 'http://a.com/x', 'https://b.com/', 'about:blank', '', null, 'chrome://newtab/', 'https://a.com', 'file:///tmp/x', 'https://a.com:8443/x'];

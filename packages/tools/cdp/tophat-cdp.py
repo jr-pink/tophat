@@ -1983,14 +1983,32 @@ def cmd_eval(args):
     return OK
 
 
+def read_through_frames(endpoint, target, selector, prop):
+    """`IFRAME_CSS >>> ELEMENT_CSS` for html and text. The walk leaves the element it found in
+    `window.__tophatCdpEl` of the hop's window, also when the last hops were same-origin frames it descended through
+    itself, so that is what gets read, on the socket of the frame that owns it."""
+    res = Resolver(endpoint)
+    try:
+        chain = res.resolve(target, selector)
+        last = chain['hops'][-1]
+        expression = ('(()=>{const el=window.__tophatCdpEl;if(!el)throw new Error("no element matches "+%s);'
+                      'return el.%s;})()' % (js_string(selector), prop))
+        return res.ev(last['targetId'], expression) or ''
+    finally:
+        res.close()
+
+
 def cmd_html(args):
     endpoint, _ = discover()
     target, _job = select_target(args, endpoint)
     selector = args.selector or 'html'
-    expression = ('(()=>{' + DEEP_JS + 'const el=__q1(document,%s);'
-                  'if(!el)throw new Error("no element matches "+%s);'
-                  'return el.outerHTML;})()' % (js_string(selector), js_string(selector)))
-    value = with_target(endpoint, target, lambda c: evaluate(c, expression)).get('value', '')
+    if FRAME_SEP in selector:
+        value = read_through_frames(endpoint, target, selector, 'outerHTML')
+    else:
+        expression = ('(()=>{' + DEEP_JS + 'const el=__q1(document,%s);'
+                      'if(!el)throw new Error("no element matches "+%s);'
+                      'return el.outerHTML;})()' % (js_string(selector), js_string(selector)))
+        value = with_target(endpoint, target, lambda c: evaluate(c, expression)).get('value', '')
     if args.max_chars and len(value) > args.max_chars:
         value = value[:args.max_chars] + '\n... [truncated at %d chars]' % args.max_chars
     print(value)
@@ -2001,10 +2019,13 @@ def cmd_text(args):
     endpoint, _ = discover()
     target, _job = select_target(args, endpoint)
     selector = args.selector or 'body'
-    expression = ('(()=>{' + DEEP_JS + 'const el=__q1(document,%s);'
-                  'if(!el)throw new Error("no element matches "+%s);'
-                  'return el.innerText;})()' % (js_string(selector), js_string(selector)))
-    value = with_target(endpoint, target, lambda c: evaluate(c, expression)).get('value', '')
+    if FRAME_SEP in selector:
+        value = read_through_frames(endpoint, target, selector, 'innerText')
+    else:
+        expression = ('(()=>{' + DEEP_JS + 'const el=__q1(document,%s);'
+                      'if(!el)throw new Error("no element matches "+%s);'
+                      'return el.innerText;})()' % (js_string(selector), js_string(selector)))
+        value = with_target(endpoint, target, lambda c: evaluate(c, expression)).get('value', '')
     if args.max_chars and len(value) > args.max_chars:
         value = value[:args.max_chars] + '\n... [truncated at %d chars]' % args.max_chars
     print(value)
@@ -3584,7 +3605,7 @@ MIN_REDACT_LEN = 4
 # --expect-url says. Substring match on the host.
 CHAT_HOSTS = ('discord.com', 'discordapp.com', 'web.whatsapp.com', 'whatsapp.com', 'slack.com',
               'messenger.com', 'telegram.org', 'signal.org', 'mail.google.com', 'outlook.live.com',
-              'outlook.office.com', 'claude.ai', 'chatgpt.com', 'openai.com', 'gemini.google.com',
+              'outlook.office.com', 'claude.ai', 'chatgpt.com', 'chat.openai.com', 'gemini.google.com',
               'x.com', 'twitter.com', 'reddit.com', 'imessage', 'beeper')
 
 TEXT_SOURCE_FLAGS = ('--text-stdin', '--text-env', '--text-file', '--secret-from')
