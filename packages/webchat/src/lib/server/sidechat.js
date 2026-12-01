@@ -62,13 +62,21 @@ function hasUserTurn(store, id) {
   return false;
 }
 
-export const FORK_BANNER = [
-  '[This chat is a fork of an earlier conversation. Everything above this point is the old',
-  'transcript, kept only as context. Do not carry on with what it was doing or resume any',
-  'unfinished task from it; respond only to the new message below, using the old transcript',
-  'for background where it helps.]',
-  ''
-].join('\n');
+export function forkBanner(parentId = '') {
+  const parent = parentId ? `chat ${parentId}` : 'the parent chat';
+  return [
+    '[This chat is a fork of an earlier conversation. Everything above this point is the old',
+    'transcript, kept only as context. Do not carry on with what it was doing or resume any',
+    'unfinished task from it; respond only to the new message below, using the old transcript',
+    'for background where it helps.',
+    `Goals, goal_wait retry timers and "goal retry timer" wake messages in that transcript belong to ${parent}, not to this chat. This chat starts`,
+    'with an empty goal ledger and no timers: do not goal_close, goal_wait or re-add those goals, do not treat the earlier asks as open here,',
+    'and goal_add only what he asks of this chat.]',
+    ''
+  ].join('\n');
+}
+
+export const FORK_BANNER = forkBanner();
 
 function hasOwnUserTurn(store, id) {
   for (const event of store.conversationEvents(id)) {
@@ -137,7 +145,7 @@ function prepareSendCarrying(store, conversationId, text, { staged = [] } = {}) 
     }
     // The first message in a fork: say so. The copied transcript is background, not a task.
     if (conversation?.parentId && !hasOwnUserTurn(store, conversationId)) {
-      return { wire: `${FORK_BANNER}\n${text}`, display: text, carried: 0, marks: [] };
+      return { wire: `${forkBanner(conversation.parentId)}\n${text}`, display: text, carried: 0, marks: [] };
     }
     const splice = collectSplice(store, conversationId, { staged });
     if (!splice.text) return bare(text);
