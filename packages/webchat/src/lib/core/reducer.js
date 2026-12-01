@@ -579,9 +579,20 @@ function applyEvent(draft, event) {
       patchConversation(draft, id, at, {});
       break;
     case 'agent.completed':
+      if (!content.agentId && content.runId) {
+        // The report of a background subagent: it names the run, and the card the launch receipt left reads its end.
+        const list = ownList(draft, id);
+        const pos = list.findIndex((item) => item.type === 'agent' && item.runId === content.runId);
+        if (pos < 0) break;
+        const ended = content.reportStatus === 'cancelled' ? 'cancelled' : (content.isError || content.reportStatus === 'uncertain') ? 'failed' : 'completed';
+        list[pos] = { ...list[pos], state: ended, result: content.result || list[pos].result };
+        patchConversation(draft, id, at, {});
+        break;
+      }
       upsert(draft, id, content.agentId,
         { type: 'agent', at, cursor: event.cursor, agentId: null, state: 'running' },
-        (existing) => ({ ...existing, state: content.isError ? 'failed' : content.launched ? 'launched' : 'completed', result: content.result ?? existing.result }));
+        (existing) => ({ ...existing, state: content.isError ? 'failed' : content.launched ? 'launched' : 'completed', result: content.result ?? existing.result,
+          ...(content.runId ? { runId: content.runId } : {}) }));
       patchConversation(draft, id, at, {});
       break;
     case 'run.status':

@@ -268,16 +268,33 @@ function toolResultText(part) {
   return '';
 }
 
-/** An Agent call that returned only its launch receipt: the subagent is still running, so its card reads "launched", not "done". */
-export function agentLaunched(part, msg) {
-  if (part?.is_error) return false;
+/** The launch receipt of an Agent call that returned only that: the subagent is still running, so its card reads "launched", not "done". Null for a real result. */
+function launchReceipt(part, msg) {
+  if (part?.is_error) return null;
   const text = toolResultText(part);
   let receipt = msg?.tool_use_result;
   if (!receipt || typeof receipt !== 'object') {
     try { receipt = JSON.parse(text); } catch { receipt = null; }
   }
-  return Boolean(receipt && typeof receipt === 'object' && receipt.status === 'running'
-    && (receipt.agent_id || receipt.agentId) && /background/iu.test(String(receipt.note || text)));
+  return receipt && typeof receipt === 'object' && receipt.status === 'running'
+    && (receipt.agent_id || receipt.agentId) && /background/iu.test(String(receipt.note || text)) ? receipt : null;
+}
+
+export function agentLaunched(part, msg) {
+  return Boolean(launchReceipt(part, msg));
+}
+
+const REPORT_STATUSES = new Set(['done', 'failed', 'cancelled', 'uncertain']);
+
+/**
+ * The runner tells the model a background subagent ended with a synthetic "Subagent report" block
+ * ("subagent agent_ab12cd34 (description) is done, cost 1.2 USD." then its result). That block is also the card's
+ * completion: it names the subagent by its run id, which the launched card carries. Null for any other text.
+ */
+export function subagentReport(text) {
+  const match = /^\[Subagent report context[^\]\n]*\]\n+subagent (agent_[0-9a-z]+) \(.*\) is (\w+)[^\n]*(?:\n([\s\S]*))?/u.exec(String(text || ''));
+  if (!match || !REPORT_STATUSES.has(match[2])) return null;
+  return { runId: match[1], status: match[2], result: (match[3] || '').trim() };
 }
 
 const HOOK_FEEDBACK = /^([A-Za-z][A-Za-z ]{0,40}?) hook feedback:\s*/u;
@@ -640,6 +657,11 @@ export function translate(ctx, msg) {
         
         
         if (part.type === 'text' && msg.isSynthetic) {
+          const report = subagentReport(part.text);
+          if (report) {
+            events.push({ kind: 'agent.completed', content: { runId: report.runId, reportStatus: report.status, result: report.result, isError: report.status === 'failed' } });
+            continue;
+          }
           const hook = hookFeedback(part.text || '');
           if (hook) {
             events.push({ kind: 'hook.fired', content: { itemId: msg.uuid || `${msg.session_id}:hook`, source: hook.source, text: hook.text, agentId } });
@@ -649,8 +671,8 @@ export function translate(ctx, msg) {
         if (part.type !== 'tool_result') continue;
         const id = part.tool_use_id;
         if (next.agents[id]) {
-          const launched = agentLaunched(part, msg);
-          events.push({ kind: 'agent.completed', content: { agentId: id, result: toolResultText(part), isError: Boolean(part.is_error), ...(launched ? { launched: true } : {}) } });
+          const receipt = launchReceipt(part, msg);
+          events.push({ kind: 'agent.completed', content: { agentId: id, result: toolResultText(part), isError: Boolean(part.is_error), ...(receipt ? { launched: true, runId: String(receipt.agent_id || receipt.agentId) } : {}) } });
           delete next.agents[id];
           continue;
         }
