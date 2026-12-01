@@ -1,7 +1,6 @@
-// A fork (owner 2026-11-30 21:11 PST: "when i fork, the goals should get cleared (or like, marked as being the prev chat)"; and the fork of a
-// chat that runs on pinkbot landed on albot-mac2). The fork starts a fresh runner session with an empty goal ledger, but the copied history holds
-// the parent's goal_add/goal_wait calls and retry-timer wakes, which the model re-adopted. The fork banner on its first message says whose they
-// are, and the fork keeps its parent's host (conversation.host is not copied with the other conversation.* events).
+// A fork starts a fresh runner session with an empty goal ledger, but the copied history holds the parent's goal_add/goal_wait calls and
+// retry-timer wakes, which the model re-adopted. The fork banner on its first message says whose they are, and a fork of a chat that runs
+// on a peer host keeps that host (conversation.host is not copied with the other conversation.* events), instead of starting local.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync, mkdtempSync, rmSync, realpathSync } from 'node:fs';
