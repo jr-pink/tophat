@@ -35,6 +35,7 @@ import { createRemoteRuntimes, logDecision as remoteDecision } from './remote-ru
 import { peerSendOf } from './peer-actions.js';
 import { createGrantBook } from './host-grant.js';
 import { createHostDoors } from './host-door.js';
+import { createHostTools } from './host-tools.js';
 import { selfDevice } from './hosts.js';
 import { runnerLedgerPath } from './translate.js';
 import { installClaudeFallback } from './claude-fallback.js';
@@ -401,7 +402,8 @@ function build() {
   // A chat on a peer gets a door back into its folder here for each turn (host-door.js): a reverse tunnel this host opens to the peer
   // named by its hosts.json `ssh`, open while that turn and what it started run there. Tests open none.
   const hostDoors = process.env.VITEST || building ? null : createHostDoors({ grants: hostGrants, cwdOf: (id) => store.conversation(id)?.cwd || DEFAULT_CWD,
-    logPath: webchatStorePath('host-door.jsonl'), statePath: webchatStorePath('host-doors.json'), home: selfDevice() || 'his home host' });
+    logPath: webchatStorePath('host-door.jsonl'), statePath: webchatStorePath('host-doors.json'), home: selfDevice() || 'his home host',
+    toolHost: createHostTools() });
   // A stop of this server keeps the doors (their record is an owner-only file, the installed tool stays on the peer); the next boot restores them.
   if (hostDoors) process.once('exit', () => hostDoors.suspend());
   const remoteRuntimes = createRemoteRuntimes({ store, onUserMessage, onTurnEnd, door: hostDoors,
