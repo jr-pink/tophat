@@ -435,7 +435,8 @@ export function createTools({ db, sessionId, cwd, roots = [], env = process.env,
     async memory_status() { return memoryCli('status', {}, { env }); },
     async memory_search(i) { const out = withLocalTimes(await memoryCli('search', { query: i.query, kind: i.kind, limit: i.limit ?? 10, derived: memoryDerivedAllowance(i), as_of: clock() }, { env }), env); return renderMemorySearch(out, env) ?? out; },
     async memory_list(i) { const { entity, term, source, kinds, since, until, tz, order, limit, offset, chars } = i; const out = withLocalTimes(await memoryCli('list', { entity, term, source, kinds, since, until, tz, order, limit, offset, chars }, { env, readOnly: true }), env); return out; },
-    async memory_read(i) { const budget = memoryReadBudget(i.budget); const out = withLocalTimes(await memoryCli('read', { kind: i.kind, id: i.id, nodes: i.nodes, budget, as_of: clock() }, { env }), env); return renderMemoryRead(out, env, { budget }) ?? out; },
+    // A ref search printed for a peer's memory ("@pinkbot-tophat:n_..." or "@host:webchat/...") is that host's item: it opens through search, which reaches the peer.
+    async memory_read(i) { if (/^@[A-Za-z0-9._-]+:/u.test(String(i?.id || ''))) return handlers.search({ open: String(i.id) }); const budget = memoryReadBudget(i.budget); const out = withLocalTimes(await memoryCli('read', { kind: i.kind, id: i.id, nodes: i.nodes, budget, as_of: clock() }, { env }), env); return renderMemoryRead(out, env, { budget }) ?? out; },
     async memory_apply(i) {
       if ((i.changes?.work || []).some((w) => w.id && !w.id.startsWith('$') && !Number.isInteger(w.expected_version))) return { error: 'Existing work updates require expected_version. Read task_list, then use task_update.' };
       const request = { batch_id: i.batch_id, changes: i.changes, source_refs: i.source_refs, ...(i.groups !== undefined ? { groups: i.groups } : {}) };

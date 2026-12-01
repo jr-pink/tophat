@@ -142,13 +142,34 @@ export function readChat(input = {}, { path, env = process.env } = {}) {
   } finally { db.close(); }
 }
 
-/** The tool handler: list or read. */
-export function chatsTool(input = {}, { path, env = process.env } = {}) {
+/**
+ * The tool handler: list or read. An id this host's store lacks is asked of the webchat (op resolve with peers, peer-ops.js): a chat here
+ * named by a peer's runner session id is read here; a chat that lives only on a peer is named with its host, never "no chat".
+ * `resolve(id)` is injectable for tests.
+ */
+export async function chatsTool(input = {}, { path, env = process.env, resolve = resolveAcrossHosts } = {}) {
   const where = path || chatsDbPath(env);
   const action = String(input.action || (input.id || (input.query && (input.tail || input.role || input.chars)) ? 'read' : 'list')).toLowerCase();
   try {
     if (action === 'list') return listChats(input, { path: where, env });
-    if (action === 'read') return readChat(input, { path: where, env });
-    return { error: `action must be list or read, not ${action}` };
+    if (action !== 'read') return { error: `action must be list or read, not ${action}` };
+    const out = readChat(input, { path: where, env });
+    const id = String(input.id || '').trim();
+    if (!id || !/^no chat with id /u.test(out?.error || '')) return out;
+    const found = await resolve(id, env);
+    if (found?.conversationId && !found.host) return readChat({ ...input, id: found.conversationId }, { path: where, env });
+    if (found?.conversationId) return { error: `chat ${id} is not on this host: it lives on ${found.hostLabel || found.host} as conversation ${found.conversationId}. chat_handoff, chat_rename and chat_archive reach it by that id; its turns read through search {open: "@${found.host}:..."} refs.` };
+    return { error: `${out.error}${found?.error ? ` (${found.error})` : ''}` };
   } catch (error) { return { error: `chats: ${error.message}` }; }
+}
+
+async function resolveAcrossHosts(id, env) {
+  const { agentUrl, serviceToken } = await import('../rev6/pull/chat.mjs');
+  const token = serviceToken(env);
+  if (!token) return null;
+  try {
+    const res = await fetch(agentUrl(env), { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ op: 'resolve', id, peers: true }), signal: AbortSignal.timeout(10_000) });
+    const out = JSON.parse(await res.text() || '{}');
+    return out;
+  } catch (error) { return { error: `the webchat could not be asked: ${error.message}` }; }
 }

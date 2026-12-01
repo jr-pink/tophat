@@ -20,6 +20,7 @@ import { receiveUpload } from '$lib/server/peer-upload.js';
 import { importChat } from '$lib/server/chat-import.js';
 import { scopeServiceFor } from '$lib/server/scopes.js';
 import { injectedContext, normalizeWriter, tagMember } from '../../../../../runner/rev6/base/writer-scope.mjs';
+import { locateConversation, forwardOp, notFound } from '$lib/server/peer-ops.js';
 
 const SECRETS = secretsDir();
 
@@ -28,6 +29,19 @@ const SECRETS = secretsDir();
 function resolveConversation(store, id) {
   if (!id) return null;
   return store.conversation(id)?.id || store.conversationBySession?.(id)?.id || null;
+}
+
+// An id this store lacks may be a chat on a peer, or a chat here named by the peer's runner session id (peer-ops.js). Answers
+// { id } for a chat here, or { response } to return as is: the op's answer from the peer that holds the chat, or a 404 naming the hosts asked.
+async function chatHere(body, key = 'conversationId') {
+  const asked = String(body[key] || '');
+  const at = await locateConversation({ store: app.store, id: asked, hop: Boolean(body.hop) });
+  if (at.where === 'local') return { id: at.id };
+  if (at.where === 'peer') {
+    const sent = await forwardOp(at.peer, { ...body, [key]: at.id });
+    return { response: json(sent.body, { status: sent.status, headers: { 'cache-control': 'no-store' } }) };
+  }
+  return { response: json(notFound(asked, at.tried), { status: 404 }) };
 }
 
 function serviceToken() {
@@ -87,8 +101,9 @@ export async function POST({ request, getClientAddress }) {
     // Archiving hides a chat and keeps every event; it is how an agent tidies a stray chat it opened
     // without a browser session, and how an arrival chat's own agent clears it from his inbox once
     // resolved. Never deletes. A runner session id resolves like a conversation id.
-    const id = resolveConversation(app.store, String(body.conversationId || ''));
-    if (!id) return json({ error: `no conversation ${body.conversationId}` }, { status: 404 });
+    const here = await chatHere(body);
+    if (here.response) return here.response;
+    const id = here.id;
     applyAction({ op: 'conversation.set_archived', conversation_id: id, payload: { archived: body.archived !== false } });
     return json({ ok: true, id, archived: Boolean(app.store.conversation(id)?.archived) }, { headers: { 'cache-control': 'no-store' } });
   }
@@ -116,8 +131,9 @@ export async function POST({ request, getClientAddress }) {
     // Filing a chat under a workspace, or setting it aside, from the chat's own agent: the same
     // actions the sidebar's folder menu and set-aside button send. A runner session id resolves
     // too.
-    const id = resolveConversation(app.store, String(body.conversationId || ''));
-    if (!id) return json({ error: `no conversation ${body.conversationId}` }, { status: 404 });
+    const here = await chatHere(body);
+    if (here.response) return here.response;
+    const id = here.id;
     if (op === 'workspace') {
       // A name that is no existing folder is refused unless create is true (owner: "don't create folders like that"); the
       // error lists the folders. This chat's own workspace does not make a folder exist.
@@ -135,8 +151,9 @@ export async function POST({ request, getClientAddress }) {
     // chat_host (rev6/pull/chat.mjs): the host selector in the chat menu, for the chat's own agent. The same conversation.set_host
     // action the browser sends, through applyAction; only the sign-in differs (this route's service token). Answers the chat's host
     // read back from the store.
-    const id = resolveConversation(app.store, String(body.conversationId || ''));
-    if (!id) return json({ error: `no conversation ${body.conversationId}` }, { status: 404 });
+    const here = await chatHere(body);
+    if (here.response) return here.response;
+    const id = here.id;
     const moved = moveChatHost({ store: app.store, apply: applyAction, hosts: listHosts(), id, host: body.host });
     return json(moved.body, { status: moved.status, headers: { 'cache-control': 'no-store' } });
   }
@@ -145,8 +162,9 @@ export async function POST({ request, getClientAddress }) {
     // The chat's own agent names it (chat_rename, rev6/pull/chat.mjs): the same conversation.rename
     // action the sidebar sends, so every open tab updates live and the title becomes 'manual', which
     // the titler never overwrites.
-    const id = resolveConversation(app.store, String(body.conversationId || ''));
-    if (!id) return json({ error: `no conversation ${body.conversationId}` }, { status: 404 });
+    const here = await chatHere(body);
+    if (here.response) return here.response;
+    const id = here.id;
     const title = cleanTitle(body.title);
     if (!title) return json({ error: 'a title is required' }, { status: 400 });
     applyAction({ op: 'conversation.rename', conversation_id: id, payload: { title } });
@@ -158,16 +176,19 @@ export async function POST({ request, getClientAddress }) {
     // chat gets the automated-event framing and the inbox rule, and an archived chat stays archived. Answers delivered only when
     // the target exists and the message reached it.
     const from = resolveConversation(app.store, String(body.conversationId || ''));
-    const target = resolveConversation(app.store, String(body.target || ''));
-    if (!target) return json({ error: `no conversation ${body.target}` }, { status: 404 });
-    if (target === from) return json({ error: 'a chat cannot hand off to itself' }, { status: 409 });
     const said = String(body.text || '').trim();
     if (!said) return json({ error: 'Nothing to send' }, { status: 400 });
-    const label = from ? `chat ${from}${app.store.conversation(from)?.title ? ` "${app.store.conversation(from).title}"` : ''}` : 'another chat';
+    // The sender as the receiving host names it: a handoff sent on from a peer carries its sender's label (fromLabel, fromTitle).
+    const fromTitle = from ? String(app.store.conversation(from)?.title || '') : String(body.fromTitle || '');
+    const label = from ? `chat ${from}${fromTitle ? ` "${fromTitle}"` : ''}` : (typeof body.fromLabel === 'string' && body.fromLabel ? body.fromLabel.slice(0, 200) : 'another chat');
+    const here = await chatHere({ ...body, conversationId: undefined, fromLabel: label, fromTitle }, 'target');
+    if (here.response) return here.response;
+    const target = here.id;
+    if (target === from) return json({ error: 'a chat cannot hand off to itself' }, { status: 409 });
     const wire = `[Handed off from ${label}; an automated event, not a message from the owner.]\n${said}`;
     // What the transcript stores and shows opens with an automated-event label (src/lib/core/automated-event.js), so the client
     // collapses it like every other automated event; the sender's title rides in the label's parentheses, never in the body.
-    const sender = from ? String(app.store.conversation(from)?.title || '').replace(/[()\[\]\s]+/gu, ' ').trim().slice(0, 60) : '';
+    const sender = fromTitle ? fromTitle.replace(/[()\[\]\s]+/gu, ' ').trim().slice(0, 60) : '';
     const text = `[Automated event from chat handoff${sender ? ` (${sender})` : ''}; not a message from the owner.]\n${said}`;
     const { settle } = await import('$lib/server/ff.js');
     const ffId = app.store.ffAccept(text);
@@ -299,10 +320,26 @@ export async function POST({ request, getClientAddress }) {
     return new Response(stream, { headers: SSE_HEADERS });
   }
 
+  // A peer asking which chat of this host an id names (peer-ops.js locateConversation): this store only, never asked further.
+  // `peers: true` (this host's own tools, e.g. the chats tool) also asks the peers: a chat elsewhere answers { conversationId, host }.
+  if (op === 'resolve') {
+    let id = resolveConversation(app.store, String(body.id || ''));
+    if (!id && body.peers === true && !body.hop) {
+      const at = await locateConversation({ store: app.store, id: String(body.id || '') });
+      if (at.where === 'peer') return json({ conversationId: at.id, host: at.peer.id, hostLabel: at.peer.label }, { headers: { 'cache-control': 'no-store' } });
+      if (at.where === 'local') id = at.id;
+      else return json(notFound(body.id, at.tried), { status: 404 });
+    }
+    if (!id) return json({ error: `no conversation ${body.id}` }, { status: 404 });
+    const c = app.store.conversation(id);
+    return json({ conversationId: id, title: c?.title || '', archived: Boolean(c?.archived) }, { headers: { 'cache-control': 'no-store' } });
+  }
+
   if (op === 'read') {
-    const id = String(body.conversationId || '');
+    const here = await chatHere(body);
+    if (here.response) return here.response;
+    const id = here.id;
     const conversation = app.store.conversation(id);
-    if (!conversation) return json({ error: `no conversation ${id}` }, { status: 404 });
     const { rows, cursor } = agentTranscript(app.store, id, Number(body.after) || 0);
     return json({
       id,

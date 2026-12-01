@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { webchatOrigin } from '../base/endpoints.mjs';
+import { doorPeer, doorRun, doorScript } from './remote-search.mjs';
 
 // The webchat address is config.json install.webchatPort (rev6/base/endpoints.mjs), read at call time so a bad config fails the call, not the import.
 export const agentUrl = (env = process.env) => env.TOPHAT_WEBCHAT_AGENT_URL || `${webchatOrigin({ env })}/api/agent`;
@@ -19,15 +20,42 @@ const MAX_WORKSPACE = 60;
 const MAX_HOST = 80;
 // The specs are data, in tools.json's "chat" group (chatSpecs in tools.mjs).
 
-function serviceToken(env) {
+export function serviceToken(env) {
   const dir = env.TOPHAT_SECRETS_DIR || join(env.HOME || homedir(), '.config', 'tophat', 'secrets');
   try { return readFileSync(join(dir, 'webchat-service-token'), 'utf8').trim(); } catch { return ''; }
 }
 
 /** Handlers for one root agent, or null when this runner serves no webchat conversation. */
-export function createChatTools({ env = process.env, conversationId = env.TOPHAT_CONVERSATION_ID, fetchImpl = fetch, timeoutMs = 10_000 } = {}) {
+// A chat of his hosted on a team host has its home on his home host: the sidebar he reads, the title, the archive flag and the chats he
+// hands work to are there, and the copy on the team host is a mirror nobody looks at (before 2026-11-30 a rename or archive from a hosted
+// chat changed only the mirror, and a handoff could reach only the team host's chats). A turn that carries a door (door-tag.mjs) is such a
+// chat, so its chat ops go home through the door (agent-call.mjs there posts them to the home webchat); the home webchat finds a chat on
+// any of its peers (peer-ops.js). With no door, or the door down, the op goes to this host's webchat and says the home was not reached.
+export const HOME_MS = 15_000;
+
+export function createChatTools({ env = process.env, conversationId = env.TOPHAT_CONVERSATION_ID, fetchImpl = fetch, timeoutMs = 10_000, door = () => null, runDoor = doorRun } = {}) {
   if (!conversationId) return null;
+  async function home(body) {
+    const peer = doorPeer(door?.());
+    if (!peer) return null;
+    try {
+      const out = await runDoor(peer, doorScript('agent-call.mjs', { ...body, conversationId }), { timeoutMs: HOME_MS, env });
+      const line = String(out || '').split('\n').reverse().find((l) => l.startsWith('{"agentCall"'));
+      if (!line) return { unreached: 'the home host answered nothing readable' };
+      const r = JSON.parse(line);
+      // a home webchat that predates the op or cannot reach its peer answers a real error; only an unreachable home falls back
+      if (r.status === 502 && /home webchat unreachable/u.test(r.body?.error || '')) return { unreached: r.body.error };
+      const answer = r.status >= 200 && r.status < 300 ? r.body : { error: r.body?.error || `home webchat answered HTTP ${r.status}` };
+      return { answer: { ...answer, via: `home (${peer.label})` } };
+    } catch (error) { return { unreached: error.message }; }
+  }
   async function call(body) {
+    const viaHome = await home(body);
+    if (viaHome?.answer) return viaHome.answer;
+    const here = await local(body);
+    return viaHome?.unreached ? { ...here, home_unreached: viaHome.unreached } : here;
+  }
+  async function local(body) {
     const token = serviceToken(env);
     if (!token) return { error: 'no webchat service token; cannot reach this chat' };
     try {

@@ -161,7 +161,7 @@ export function createRunner({ args, env = process.env, write = (line) => proces
   const toolEnv = agentEnv(env.TOPHAT_AGENT_ID || rootAgentId(env.TOPHAT_CONVERSATION_ID || sessionId), env);
   // chat_rename / chat_archive on the chat this runner serves. An incognito chat is not in the webchat's store,
   // so it gets neither; TOPHAT_RUNNER_CHAT_TOOLS=0 turns them off.
-  const chatTools = incognito || env.TOPHAT_RUNNER_CHAT_TOOLS === '0' ? null : (factories.chat ? factories.chat(env) : createChatTools({ env }));
+  const chatTools = incognito || env.TOPHAT_RUNNER_CHAT_TOOLS === '0' ? null : (factories.chat ? factories.chat(env) : createChatTools({ env, door: doorNow }));
   // The turn remembers what chat_archive it called, so a wake-born turn can be filed when it ends (archiveWakeChat).
   const chat = chatTools && { ...chatTools, chat_archive(i) { if (state.turn) state.turn.archiveCall = i?.archived !== false; return chatTools.chat_archive(i); } };
   const tools = (factories.tools || createTools)({ db: ledger.db, sessionId, cwd, roots: args.addDirs, env: toolEnv, permissionMode, now, agents, goals, chat, door: doorNow, onPath: (path) => {

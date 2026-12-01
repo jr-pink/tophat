@@ -61,8 +61,15 @@ export function remotePeers({ env = process.env, door = null } = {}) {
 
 const b64 = (o) => Buffer.from(JSON.stringify(o), 'utf8').toString('base64');
 
+/** The shell line that runs one of this package's rev6/pull scripts on the home host through the door, with a base64 JSON argument. */
+export const doorScript = (script, payload) => `exec "\${TOPHAT_RUNNER_NODE:-$(command -v node || ls -d "$HOME"/.local/opt/node-*/bin/node | tail -1)}" --no-warnings "$TOPHAT_RUNTIME_DIR/rev6/pull/${script}" --b64 ${b64(payload)}`;
+
 function runDoor(peer, request, { timeoutMs, env }) {
-  const cmd = `exec "\${TOPHAT_RUNNER_NODE:-$(command -v node || ls -d "$HOME"/.local/opt/node-*/bin/node | tail -1)}" --no-warnings "$TOPHAT_RUNTIME_DIR/rev6/pull/search-remote.mjs" --b64 ${b64(request)}`;
+  return doorRun(peer, doorScript('search-remote.mjs', request), { timeoutMs, env });
+}
+
+/** Runs `cmd` on the home host through the turn's door (`<door tool> run <cmd>`): resolves its stdout, rejects on a timeout or a non-zero exit. */
+export function doorRun(peer, cmd, { timeoutMs = REMOTE_MS, env = process.env } = {}) {
   return new Promise((done, fail) => {
     if (!existsSync(peer.tool)) return fail(new Error(`no door tool at ${peer.tool}`));
     const child = spawn(peer.tool, ['run', cmd], { env: { ...env, DOOR_WAIT: '4', DOOR_TIMEOUT: String(Math.max(2, Math.ceil(timeoutMs / 1000))) }, stdio: ['ignore', 'pipe', 'pipe'] });
