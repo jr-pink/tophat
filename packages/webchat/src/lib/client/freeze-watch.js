@@ -7,6 +7,8 @@
 //     anything, whether or not the browser classed it as one long task);
 //   * `unreachable`: requests to this server failed or hung for more than GAP_MS (the case on 11-08:
 //     the server Mac's Wi-Fi uplink was down, the tab itself was fine);
+//   * `slow_response`: an input (click, key, tap) whose next paint came more than RESPONSE_BUDGET_MS after it, from the
+//     Event Timing API (the browser's own input-to-next-paint measure);
 //   * `capture_slow`: one interaction-capture handler blew its time budget (interaction.js).
 // Each record carries the recent call sites noted with noteCall() (capture handlers, flushes) so a
 // freeze comes with what ran just before it. Records queue in localStorage, so a reload after a freeze
@@ -14,6 +16,8 @@
 
 export const LONG_TASK_MS = 1000;
 export const GAP_MS = 5000;
+/** The interaction budget: something visible within this long of any input (owner rule, 2026-09-25). */
+export const RESPONSE_BUDGET_MS = 200;
 const TICK_MS = 1000;
 const RECENT = 40;
 const QUEUE_KEY = 'tophat-client-lag-queue';
@@ -28,6 +32,18 @@ export function noteCall(label, ms = 0, detail = undefined) {
   if (recent.length > RECENT) recent.shift();
 }
 export const recentCalls = () => recent.slice();
+
+/** The record for an Event Timing entry that broke the interaction budget, else null. Pure, so the budget is testable without a browser. */
+export function responseRecord(entry, budgetMs = RESPONSE_BUDGET_MS) {
+  if (!entry || !(entry.interactionId > 0) || !Number.isFinite(entry.duration) || entry.duration <= budgetMs) return null;
+  const delay = Number.isFinite(entry.processingStart) ? entry.processingStart - entry.startTime : null;
+  const processing = Number.isFinite(entry.processingEnd) && Number.isFinite(entry.processingStart) ? entry.processingEnd - entry.processingStart : null;
+  return {
+    kind: 'slow_response', name: String(entry.name || ''), durationMs: Math.round(entry.duration), budgetMs,
+    inputDelayMs: delay === null ? null : Math.round(delay), processingMs: processing === null ? null : Math.round(processing),
+    startMono: Math.round(entry.startTime), target: String(entry.target?.tagName || '').toLowerCase() || null
+  };
+}
 
 /** Report a request to this server: ok or not, how long it took. Feeds the `unreachable` detector. */
 export function noteServer(ok, ms, detail = undefined) { watcher?.server(ok, ms, detail); }
@@ -84,6 +100,13 @@ export function installFreezeWatch({ win = globalThis.window, fetchImpl = (...a)
       down = null;
       if (durationMs > gapMs) push(record);
     }
+  }
+
+  // Interaction budget: Event Timing entries are input to next paint. durationThreshold 104 is the API's floor above 16 that still
+  // admits a 200 ms budget (durations are rounded to 8 ms).
+  if (supported.includes('event')) {
+    const po = new win.PerformanceObserver((list) => { for (const e of list.getEntries()) { const r = responseRecord(e); if (r) push(r); } });
+    try { po.observe({ type: 'event', durationThreshold: 104, buffered: true }); observers.push(po); } catch { /* unsupported option */ }
   }
 
   // Long tasks. Long Animation Frames carry script attribution, so they are preferred where supported.

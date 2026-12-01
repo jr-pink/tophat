@@ -6,6 +6,7 @@
   const PENDING = 'pending:';
   import { committedDraft, narrowWrite, nextCaret, nextDraftRuns, runIntact } from '$lib/services/voice/core/dictation.js';
   import { PAD_SEC } from '$lib/services/voice/core/alternatives.js';
+  import { portal } from './portal.js';
   import { fitReplacement, phraseForRange, wordRangeAt } from '$lib/services/voice/core/tapword.js';
   import { readSpans, writeSpans } from '$lib/services/voice/client/dictated-spans.js';
   import { isMod, isApple } from '$lib/core/keys.js';
@@ -1051,12 +1052,14 @@
     
     <div
       class="alt-backdrop"
+      use:portal
       data-testid="alternatives-backdrop"
       role="presentation"
       onclick={() => { alternatives = null; }}
     ></div>
     <div
       class="alts"
+      use:portal
       data-testid="alternatives"
       role="menu"
       aria-label="Other readings"
