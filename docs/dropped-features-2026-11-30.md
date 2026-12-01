@@ -146,3 +146,7 @@ Source of the list: the albot2 knowledge index `knowledge/memory/indexes/titles.
 ### Not done in this pass
 - The roughly 5,000 albot2 commits and the 4.6 MB `findings.md` were not read; only title-level fix lines were. A complete list of every owner request needs an index of owner messages across albot2 chats, which I did not build.
 - No spec was run and no browser was driven.
+
+## 7. Corrections after verification (2026-11-30)
+
+Three items in section 1 were grep misses and are present in tophat: window title follows the focused pane (src/routes/+page.svelte, core/title.js), sidebar order (core/reducer.js activeAt on message.user only; core/frecency.js), and reader drag-then-note plus a note on a browsed page (reader/+page.svelte, makeHighlight). The e2e specs in packages/webchat/tests-e2e pass 7 of 7 headless for reader-gestures, window-title and the two reading sidebar-order tests. Fixed or added since: shell auto-background (5a54339), home-host tools for pinkbot-hosted chats (ce7ad2d, stateful 2f761c5), fold hold while reading (23a9525), 200 ms slow_response report and portalled overlays (5bd312f), Playwright harness (bd3aa6a). Still not ported: the two sidebar-order specs that send a message (need a fake runner), the other ~115 albot3 specs, mobile and WebKit projects, leak, cold-boot and soak suites.
