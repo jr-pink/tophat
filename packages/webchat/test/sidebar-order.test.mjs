@@ -1,4 +1,4 @@
-// The sidebar holds still unless he writes (albot3 sidebar-order.spec): the chat he just sent to is the first row, it stays first while
+// The sidebar holds still unless he writes (the sidebar-order spec): the chat he just sent to is the first row, it stays first while
 // the answer streams and lands, and merely opening/reading a chat does not promote it. Real reducer, real ranking.
 import assert from 'node:assert/strict';
 import test from 'node:test';

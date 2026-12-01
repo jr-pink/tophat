@@ -1,4 +1,4 @@
-// Pins for two albot2 findings, both verified present in tophat on 2026-11-30:
+// Pins for two earlier findings, both verified present in tophat on 2026-11-30:
 //  01MGTHEFOLDBUDGETCOUNTSITEMS...: the reducer's per-conversation `seen` set grows one id per event while foldedItemCount stays at the
 //    row count, so the budget has to count events too (session.js / engine/core.js EVENT_BUDGET) and evictConversations has to drop the ids.
 //  01MDACORRECTIONTHATFIRESITSOWNREAD... and 01MCTHEBANDWASACONSTANT...: a scroll correction's own write must not be re-measured as

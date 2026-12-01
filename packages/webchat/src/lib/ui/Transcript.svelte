@@ -110,7 +110,7 @@
     return ids;
   });
 
-  // Nothing folds under a reader who is away from the end (albot2 finding 01MBFOLDWAITSFORTHEREADER). Near the bottom a fold
+  // Nothing folds under a reader who is away from the end (a known regression). Near the bottom a fold
   // removes more height than the document has left below him, the browser clamps scrollTop to the new maximum, and he is
   // thrown to the end. `frozenFolds` snapshots the runs already folded when the end leaves the screen (the zero-margin
   // `pinned` observer below, not the 120px `atBottom`: that band is where he reads); every run that would fold for the first

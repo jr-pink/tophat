@@ -1,4 +1,4 @@
-// Nothing folds under a reader who is away from the end (albot2 finding 01MBFOLDWAITSFORTHEREADER, ported from albot3
+// Nothing folds under a reader who is away from the end (a known regression
 // core/toolruns.test.js). Transcript.svelte snapshots foldedRunIds when the end leaves the screen and passes heldFolds to
 // groupToolRuns as `keep`; these tests drive that exact composition.
 import assert from 'node:assert/strict';

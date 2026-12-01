@@ -1,4 +1,4 @@
-// Interaction, backdrop, escape, caret: the albot2 requirements pinned for tophat.
+// Interaction, backdrop, escape, caret: the earlier requirements pinned for tophat.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

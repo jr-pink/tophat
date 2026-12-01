@@ -5,8 +5,8 @@ import { expect, test } from './fixtures.js';
 // The gestures a hand actually makes: a mouse drag over the words rather than a Range built in
 // script, and a note on a page he has only browsed to. A note typed after a real drag was being
 // lost, and no scripted-selection test could see it.
-const FIXTURE = fileURLToPath(new URL('./fixtures/reader/mindingourway-half-assing.html', import.meta.url));
-const POST_URL = 'https://mindingourway.com/half-assing-it-with-everything-youve-got/';
+const FIXTURE = fileURLToPath(new URL('./fixtures/reader/sample-article.html', import.meta.url));
+const POST_URL = 'https://example.org/sample-article/';
 
 async function importFixture(page) {
   const html = readFileSync(FIXTURE, 'utf8');
@@ -79,7 +79,7 @@ test('a note on a page he only browsed to is kept, and the page is saved', async
         page: {
           url: OTHER,
           title: 'A page he is browsing',
-          byline: 'Nate Soares',
+          byline: 'A. Writer',
           words: 2000,
           html: html.slice(html.indexOf('<body')).replace(/<\/?body[^>]*>/gu, '') || '<p>Some words to select here for the note.</p>'
         }

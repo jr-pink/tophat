@@ -1,7 +1,7 @@
 # tests-e2e: browser end-to-end specs for the webchat
 
-Playwright specs that drive the real built webchat in headless Chromium. Ported from the albot3 suite
-(`albot3-release-src/webchat/tests`) on 2026-11-30; tophat had no browser suite before this.
+Playwright specs that drive the real built webchat in headless Chromium. Ported from an earlier suite
+(an earlier webchat test suite) on 2026-11-30; tophat had no browser suite before this.
 
 ## Run
 
@@ -35,8 +35,8 @@ Playwright finds its browser in `~/Library/Caches/ms-playwright`. If revision 12
 ## Not ported (yet)
 
 - The two sidebar-order specs that send a message (the just-sent chat is first, and stays first while the reply streams) need a fake
-  runner behind the server. The albot suite used a fake `claude` CLI (`fake-claude.mjs`); tophat's runner is different and needs its own stub.
-- Everything else in albot3's ~118 specs (mobile projects, soak, leak probes, cold-boot budgets, voice, notes). Port by area, one spec file
+  runner behind the server. The earlier suite used a fake `claude` CLI (`fake-claude.mjs`); tophat's runner is different and needs its own stub.
+- Everything else in the earlier suite roughly 118 specs (mobile projects, soak, leak probes, cold-boot budgets, voice, notes). Port by area, one spec file
   at a time; the harness here is the part they all share.
 - `playwright.config.js` has one desktop project only.
 

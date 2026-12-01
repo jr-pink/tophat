@@ -1,4 +1,4 @@
-// The chats every spec starts from: 40 short chats spread over nine days, one long transcript. Ported from the albot3 suite's
+// The chats every spec starts from: 40 short chats spread over nine days, one long transcript. Ported from an earlier suite's
 // seed, using the same store API (src/lib/server/store.js openStore: ensureConversation, append).
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
