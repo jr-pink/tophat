@@ -3,7 +3,6 @@
   // Opening a chat to more people asks first, on a plain screen; narrowing does not. The router (server)
   // sets the same value by the same operation, so this only ever shows the chat's current scope.
   import { scopeState, saveRules } from '$lib/core/scopes.svelte.js';
-  import { portal } from './portal.js';
   import { isWidening, scopeKind, wideningWarning } from '$lib/core/scopes.js';
 
   let { conversation = null, onmove = () => {} } = $props();
@@ -69,8 +68,8 @@
 {/if}
 
 {#if confirming}
-  <div class="scrim" use:portal role="presentation" onclick={() => (confirming = null)} data-testid="scope-confirm-scrim"></div>
-  <div class="sheet" use:portal role="dialog" aria-modal="true" aria-label="Move this chat" data-testid="scope-confirm">
+  <div class="scrim" role="presentation" onclick={() => (confirming = null)} data-testid="scope-confirm-scrim"></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="Move this chat" data-testid="scope-confirm">
     <p class="words" data-testid="scope-confirm-text">{wideningWarning({ from: current, to: confirming.to, scopes })}</p>
     <div class="foot">
       <button class="plain press" onclick={() => (confirming = null)} data-testid="scope-confirm-cancel">Cancel</button>
@@ -80,8 +79,8 @@
 {/if}
 
 {#if rulesOpen}
-  <div class="scrim" use:portal role="presentation" onclick={() => (rulesOpen = false)}></div>
-  <div class="sheet wide" use:portal role="dialog" aria-modal="true" aria-label="Scope sending rules" data-testid="scope-rules">
+  <div class="scrim" role="presentation" onclick={() => (rulesOpen = false)}></div>
+  <div class="sheet wide" role="dialog" aria-modal="true" aria-label="Scope sending rules" data-testid="scope-rules">
     <p class="head">Scope sending rules for {scopeState.account}. After a chat's first message, a small model reads these and picks the scope. The chat moves like a manual move, and you can move it back from the dropdown.</p>
     <textarea class="field focus-ring" rows="9" bind:value={draft} data-testid="scope-rules-field" aria-label="Scope sending rules"></textarea>
     {#if failure}<p class="head" data-testid="scope-rules-error">{failure}</p>{/if}

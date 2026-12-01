@@ -11,6 +11,3 @@ __pycache__/
 *.pyc
 packages/webchat/build.*/
 packages/webchat/build-current
-packages/webchat/.svelte-kit-e2e/
-packages/webchat/test-results-*/
-packages/webchat/playwright-report-*/

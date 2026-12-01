@@ -9,9 +9,7 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "build": "vite build",
-    "e2e:build": "WEBCHAT_BUILD_OUT=${WEBCHAT_E2E_BUILD:-build.e2e} WEBCHAT_KIT_OUT=${WEBCHAT_E2E_KIT:-.svelte-kit-e2e} WEBCHAT_DB=${TMPDIR:-/tmp}/tophat-e2e-build/webchat/events.sqlite TOPHAT_STATE_DIR=${TMPDIR:-/tmp}/tophat-e2e-build vite build",
-    "e2e": "playwright test"
+    "build": "vite build"
   },
   "dependencies": {
     "@automerge/automerge": "^3.5.0",
@@ -28,8 +26,5 @@
     "svelte": "^5.38.7",
     "tailwindcss": "^4.1.13",
     "vite": "^7.1.4"
-  },
-  "devDependencies": {
-    "@playwright/test": "^1.62.1"
   }
 }

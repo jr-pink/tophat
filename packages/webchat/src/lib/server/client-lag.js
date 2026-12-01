@@ -15,7 +15,7 @@ import { appendFile, mkdir, rename, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { webchatStorePath } from './paths.js';
 
-export const KINDS = new Set(['longtask', 'gap', 'unreachable', 'capture_slow', 'slow_response', 'probe', 'delivery']);
+export const KINDS = new Set(['longtask', 'gap', 'unreachable', 'capture_slow', 'probe', 'delivery']);
 const MAX_BATCH = 50;
 const MAX_RECORD_CHARS = 16_000;
 const LOG_MAX_BYTES = 5 * 1024 * 1024;

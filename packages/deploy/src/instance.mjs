@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { binDir, readResolved, resolvedFile, validateExtensionsBlock } from './extensions.mjs';
+import { gnuSedDir } from './gnu-sed.mjs';
 
 const TOP = ['name', 'owner', 'scope', 'hosts', 'ports', 'paths', 'devices', 'models', 'components', 'runner', 'webchat', 'deploy', 'sources', 'hub', 'intake', 'extensions', 'update', 'note'];
 const REF_KEYS = ['env', 'keyring', 'file'];
@@ -284,6 +285,8 @@ export function instanceEnv(c, { buildDir = null } = {}) {
     env.TOPHAT_EXTENSIONS_FILE = resolvedFile(c);
     env.PATH = [binDir(c), env.PATH ?? process.env.PATH ?? ''].filter(Boolean).join(':');
   }
+  // GNU sed (gnu-sed.mjs): once installed for this instance, first on the children's PATH, ahead of the extensions' tools.
+  if (existsSync(path.join(gnuSedDir(c), 'sed'))) env.PATH = [gnuSedDir(c), env.PATH ?? process.env.PATH ?? ''].filter(Boolean).join(':');
   return env;
 }
 

@@ -92,7 +92,7 @@ export async function setup(o = {}, log = (s) => console.error(s)) {
     if (o.install === false) steps.push('npm dependencies missing and --no-install given: the instance cannot start until `npm install` has run');
     else { run('npm', ['install', '--no-audit', '--no-fund'], log); steps.push('npm install'); }
   }
-  if (appDepsInstalled() && (!webchatBuilt() || o.rebuild)) {
+  if (o.build !== false && appDepsInstalled() && (!webchatBuilt() || o.rebuild)) {
     run('npm', ['run', 'build', '-w', '@tophat-md/webchat'], log); steps.push('webchat build');
   }
 

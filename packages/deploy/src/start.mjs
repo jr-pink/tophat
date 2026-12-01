@@ -82,7 +82,12 @@ export function plan({ configFile, buildDir = null, env = process.env, root = WO
 
 /** Start the instance. With foreground (the CLI) the process follows the child; otherwise the child is returned. */
 export async function start({ configFile, buildDir = null, foreground = true, stdio = 'inherit', env = process.env, root = WORKSPACE } = {}) {
-  const p = plan({ configFile, buildDir, env, root });
+  let p = plan({ configFile, buildDir, env, root });
+  // GNU sed first on the children's PATH (macOS ships BSD sed); a build failure is reported and never stops the instance.
+  const { ensureGnuSed } = await import('./gnu-sed.mjs');
+  const g = ensureGnuSed(p.instance, { root, env });
+  if (g.have === 'built') { console.log(`instance ${p.instance.name}: built GNU sed in ${g.dir}`); p = plan({ configFile, buildDir, env, root }); }
+  else if (g.have === 'failed') console.log(`instance ${p.instance.name}: GNU sed not installed (${g.detail})`);
   // Extensions are checked and resolved on every start, so the server loads exactly the set on disk now; a refused one is
   // reported here and in /api/health, and never stops the instance.
   if (p.instance.extensions) {
