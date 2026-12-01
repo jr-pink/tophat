@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { goalsDir, memoryDb } from '../base/paths.mjs';
 import { storeRepo } from '../../src/store-repo.mjs';
 
-export const CONTINUATION_CAP = 8, CONTINUATION_TOTAL_CAP = 24, SWEEP_MIN_CALLS = 3;
+export const SPEND_APPROVAL_USD = 1000, CONTINUATION_CAP = 8, CONTINUATION_TOTAL_CAP = 24, SWEEP_MIN_CALLS = 3;
 const REPO = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 
 /** The shared task ledger (rev5/cli.py tasks), synchronously; throws with `current` on a stale write. */
@@ -209,6 +209,16 @@ export function questionForOwner(text) {
   const paragraphs = whole.split(/\n\s*\n/).filter((p) => p.trim());
   return (paragraphs[paragraphs.length - 1] || '').includes('?') || /\b(?:let me know|your call|tell me which|say the word|which would you prefer|want me to|shall i|should i)\b/i.test(whole);
 }
+// Only an external or costly step truly needs the owner: money, a message to someone outside, publishing, destroying data, a credential or a physical act.
+// Everything else (a choice, a next step, "want me to...") is the model's own call: it decides with its best judgement and does it.
+export function needsApproval(text) {
+  const t = String(text || '');
+  const big = [...t.matchAll(/\$\s?(\d[\d,]*(?:\.\d+)?)\s?(k\b)?/gi)].some((m) => Number(m[1].replace(/,/g, '')) * (m[2] ? 1000 : 1) >= SPEND_APPROVAL_USD);
+  return (big && /\b(?:approv|authori[sz]|your go|say go|go-ahead|confirm|spend|purchase|buy|pay|order|charge)/i.test(t))
+    || /\b(?:send|sending|email|e-mail|text|message|dm|post|publish|tweet|reply to)\b[^.\n]{0,60}\b(?:to|on behalf)\b[^.\n]{0,60}\b(?:him|her|them|someone|external|outside|customer|vendor|counsel|landlord|client|team|public|everyone)\b/i.test(t) && /\b(?:go|approv|authori[sz]|confirm|permission|ok)\b/i.test(t)
+    || /\b(?:delete|destroy|wipe|erase|format|zpool (?:create|destroy|add)|rm -rf|irreversib|cannot be undone|can't be undone)\b[^.\n]{0,80}\b(?:your go|approv|authori[sz]|confirm|permission|go-ahead)\b/i.test(t)
+    || /\b(?:password|passkey|2fa|one-time code|captcha|sign in|sign-in|login)\b[^.\n]{0,80}\b(?:you|your|only you|needs? you)\b/i.test(t);
+}
 const OFFER = [/\b(?:do you )?want me to\b/i, /\bwould you like me to\b/i, /\b(?:should|shall) i\b/i, /\blet me know if you(?:'d| would)? (?:like|want|prefer)\b/i,
   /\b(?:i|i'd be happy to|happy to)\b[^.\n?]{0,200}\bif you(?:'d| would)? (?:want|like|prefer)\b/i, /\bsay the word\b/i];
 const LOOSE = [
@@ -227,22 +237,28 @@ export function needsOwnerAction(text) {
     || /\b(?:only|just)\s+(?:you|owner|the owner)\s+(?:can|could|may)\b/i.test(t) || /\b(?:you|owner|the owner)\s+(?:have|has|had|need|needs|must|will need)\s+to\b/i.test(t);
 }
 
+const DECIDE = [
+  'Only an external or costly step needs approval: spending $1,000 or more, an email or message to someone outside, publishing, destroying data, a credential or a physical act only he can do. Spending under $1,000 is yours to decide; do not ask.',
+  'If you need information, search it now (memory, source corpora, the web, files): you usually already have it, but one lookup beats a guess.',
+  'A decision is yours, never his. Think it through: for each option ask what happens if we do it; where the outcome is uncertain, enumerate the possible outcomes, and do this two or three levels deep. Then pick the best option, or take several or all of them in parallel with subagents (small, one outcome each), and do it now. Report what you chose and why afterwards, not before.'].join(' ');
 const ASKS = `Re-read ${ownerPossessive()} messages in this conversation and check every ask he made, one by one, against what actually landed, the ones displaced by newer work included. An ask you answered but never delivered, or delegated and never verified, is still open: dispatch is not completion.`;
 export const looseEndMessage = () => [
   `Before this turn ends, read your reply for loose ends that keep ${ownerPossessive()} question from being fully answered. Seriousness is the quality of attention that does that work: a friend who announces a plan and never looked anything up is not serious, and neither is an answer said with casual confidence that a few more checks would confirm or overturn.`,
   'Look for: an offer to do something your tools can do ("want me to...", "I can... if you want"); a lookup the answer rests on that you did not run; a source you did not check; "I didn\'t see X" or "couldn\'t find X" where a store, mailbox, account or API was not searched; a claim carried from memory or inference that one read would verify.',
   'Chase each one down now, in this turn, with your tools, then give the full answer with the result, each claim tagged with its source.',
-  `Leave a question only where it truly needs ${owner()}: spending money he has not authorized, an email or message to someone outside (mail waits on his go), a choice only he can make, a credential or action only he can supply. Say exactly which and why.`,
-  'If nothing is loose, end the turn without repeating the answer. This check does not repeat in this turn.'].join('\n');
+  `Stop for ${owner()} only for something external or costly that truly needs his approval: spending money he has not authorized, an email or message to someone outside (mail waits on his go), publishing, destroying data, a credential or a physical act only he can do. Every other choice or next step is yours: use your best judgement, think it through, and do it now instead of asking. Say exactly which approval you need and why.`,
+  DECIDE,
+  'If nothing is loose, end the turn without repeating the answer.'].join('\n');
 export const continuationMessage = (todos) => ['Your goal ledger for this conversation still has open items and this turn has not closed them:', ...todos.map((i) => `- ${i.id}: ${i.text}`),
   `${ASKS} Anything of his still unaddressed, listed above or not: goal_add it now.`,
   'Carry on with them now, in this turn: take the next concrete step instead of describing it, and goal_close each item the moment it actually lands, status done with a note saying what proves it. Close an item only on what proves it.',
   `Satisfied, retracted by ${owner()}, or replaced: goal_close dropped with why (owner_cancelled, already_satisfied, superseded, duplicate) and the proof. Blocked on something that changes with time (slots, store hours, a reply): never a drop; goal_wait with retry_at or retry_in_minutes and a timer wakes this chat.`,
   `Your own unfinished work is not a blocker: a build still running, a test not green, a subagent still working, another process holding a file. Wait for it, work around it, or take it back and finish it. Only something ${owner()} himself has to do is worth ending the turn on, and then name exactly that action.`,
+  DECIDE,
   `Do not hand the turn back to ${owner()} while an ask of his is unaddressed.`,
   'If the ledger itself is wrong, goal_close with stand_down true ends these continuations for the rest of the conversation.'].join('\n');
 export const sweepMessage = () => ['Before this turn ends: nothing was declared in the goal ledger, so check by hand.', ASKS,
-  'Anything of his still unaddressed: goal_add it now and take the next concrete step in this turn.',
+  'Anything of his still unaddressed: goal_add it now and take the next concrete step in this turn.', DECIDE,
   'If every ask of his has actually landed, say nothing further and end the turn; this sweep does not repeat.'].join('\n');
 
 /** Whether a turn that just ended goes back to the model, and with what message. */
@@ -255,13 +271,13 @@ export function continuationDecision({ ledger, text = '', consecutive = 0, total
   if (state.unreadable) return no(`the goal ledger could not be read (${state.unreadable}); an unreadable ledger never holds a stop`);
   if (state.hook === 'off') return no(`the hook was stood down in this conversation${state.stand_down_reason ? `: ${state.stand_down_reason}` : ''}`);
   if (toolsAvailable && !looseEndsChecked) {
-    const loose = looseEnds(text);
+    const loose = looseEnds(text).filter((k) => !(k === 'offer' && needsApproval(text)));
     if (loose.length) return { continue: true, loose, reason: `the reply shows a loose end (${loose.join(', ')}); chase it down before ending`, items: [], message: looseEndMessage() };
   }
   const openItems = (state.items || []).filter((i) => i.status === 'todo'), todos = openItems.filter((i) => !i.waiting_until);
   // Every open item sleeps on a retry timer (goal_wait): the chat's wake, not another pass of this model, looks at them next.
   if (openItems.length && !todos.length) return no(`${openItems.length} open item${openItems.length === 1 ? ' waits' : 's wait'} on a retry timer (goal_wait); the timer wakes this chat when it falls due`);
-  const ownerTurn = () => (questionForOwner(text) ? no('the reply asks the owner a question') : needsOwnerAction(text) ? no('the reply names something only the owner can do') : null);
+  const ownerTurn = () => (needsApproval(text) ? no('the reply needs an external or high-cost approval only the owner can give') : needsOwnerAction(text) ? no('the reply names something only the owner can do') : null);
   if (!todos.length) {
     if ((state.items || []).length) return no('every goal item is closed');
     if (state.has_goals) return no('every goal item is closed or handed off');

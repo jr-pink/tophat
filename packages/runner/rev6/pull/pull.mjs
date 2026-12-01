@@ -354,7 +354,7 @@ export function createRunner({ args, env = process.env, write = (line) => proces
     const out = (p) => { if (!thisTurn.bg && !thisTurn.abandoned) emit(p); };
     const lastOwnerSeq = ledger.lastOwnerSeq(sessionId);
     let ownerCursor = Math.min(fromSeq, lastOwnerSeq ? lastOwnerSeq - 1 : fromSeq), prefetchStarted = false, measuredGeneration = 0, requestStart = 0, said = false, cacheRead = 0, cacheWrite = 0;
-    let firstStep = true, continuations = 0, sinceProgress = 0, closedSeen = goals ? goals.read().items.filter((i) => i.status !== 'todo').length : 0, goalStop = null, callsThisTurn = 0, looseEndsChecked = false;
+    let firstStep = true, continuations = 0, sinceProgress = 0, closedSeen = goals ? goals.read().items.filter((i) => i.status !== 'todo').length : 0, goalStop = null, callsThisTurn = 0, looseChecks = 0;
     const sourceIds = [], usage = emptyUsage();
     // Harness v2: the prefetch starts with the turn rather than after the ingest round trip (audit: it reached the
     // first request in 50 of 714 owner turns). TOPHAT_REV6_PREFETCH_WAIT_MS can hold the first request for it; the
@@ -532,12 +532,12 @@ export function createRunner({ args, env = process.env, write = (line) => proces
           const ledgerState = goals.read(), closedNow = ledgerState.items.filter((i) => i.status !== 'todo').length;
           if (closedNow > closedSeen) { sinceProgress = 0; closedSeen = closedNow; }
           const decision = continuationDecision({ ledger: ledgerState, text, consecutive: sinceProgress, total: continuations, ownerWaiting: state.queue.length > 0, interrupted: thisTurn.interrupted,
-            worked: callsThisTurn, workersRunning: agents ? agents.running().length : 0, looseEndsChecked, toolsAvailable: tools.specs.length > 0 });
+            worked: callsThisTurn, workersRunning: agents ? agents.running().length : 0, looseEndsChecked: looseChecks >= 3, toolsAvailable: tools.specs.length > 0 });
           goalStop = decision.reason;
           // Open items kept open only because a subagent is running: its end must hand the turn back (wakeForAgents), report or not.
           state.goalsDeferred = !decision.continue && /subagents? (?:is|are) still running/.test(decision.reason) ? { at: now() } : null;
           if (decision.continue) {
-            if (decision.loose) looseEndsChecked = true; else { continuations += 1; sinceProgress += 1; }
+            if (decision.loose) looseChecks += 1; else { continuations += 1; sinceProgress += 1; }
             out({ type: 'system', subtype: 'status', status: 'continuing', reason: decision.reason, goal_items: decision.items.map((i) => `${i.id}: ${i.text}`), continuation: continuations });
             thisTurn.arrivals.push(contextBlock('Continuation', decision.message));
             return { continue: true };

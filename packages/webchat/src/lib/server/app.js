@@ -888,6 +888,13 @@ export function applyAction(action, {
         // A fork stays in its parent's workspace unless the page named another.
         ...((canonicalWorkspace(payload.workspace) || canonicalWorkspace(parent.workspace)) ? { workspace: canonicalWorkspace(payload.workspace) || canonicalWorkspace(parent.workspace) } : {})
       }, { at });
+      // A fork runs where its parent runs. The host is its own conversation.host event, and the copy loop below skips conversation.* events,
+      // so without this a fork of a chat that runs on a peer starts local (host null), with no session to resume. A host named in the
+      // payload wins. A side thread keeps following its parent through sideParentTwin, so it is left alone.
+      if (!payload.sidechat) {
+        const forkHost = String(payload.host ?? parent.host ?? '').trim();
+        if (forkHost) store.append(id, 'conversation.host', { host: forkHost }, { at });
+      }
       
       
       

@@ -15,7 +15,7 @@
   const status = $derived(
     running
       ? currentTool ? `${currentTool.tool}…` : 'thinking…'
-      : item.state === 'failed' ? 'failed' : 'done'
+      : item.state === 'failed' ? 'failed' : item.state === 'launched' ? 'launched' : item.state === 'cancelled' ? 'cancelled' : 'done'
   );
 </script>
 
