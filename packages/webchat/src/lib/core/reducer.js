@@ -581,7 +581,7 @@ function applyEvent(draft, event) {
     case 'agent.completed':
       upsert(draft, id, content.agentId,
         { type: 'agent', at, cursor: event.cursor, agentId: null, state: 'running' },
-        (existing) => ({ ...existing, state: content.isError ? 'failed' : 'completed', result: content.result ?? existing.result }));
+        (existing) => ({ ...existing, state: content.isError ? 'failed' : content.launched ? 'launched' : 'completed', result: content.result ?? existing.result }));
       patchConversation(draft, id, at, {});
       break;
     case 'run.status':

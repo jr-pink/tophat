@@ -268,6 +268,18 @@ function toolResultText(part) {
   return '';
 }
 
+/** An Agent call that returned only its launch receipt: the subagent is still running, so its card reads "launched", not "done". */
+export function agentLaunched(part, msg) {
+  if (part?.is_error) return false;
+  const text = toolResultText(part);
+  let receipt = msg?.tool_use_result;
+  if (!receipt || typeof receipt !== 'object') {
+    try { receipt = JSON.parse(text); } catch { receipt = null; }
+  }
+  return Boolean(receipt && typeof receipt === 'object' && receipt.status === 'running'
+    && (receipt.agent_id || receipt.agentId) && /background/iu.test(String(receipt.note || text)));
+}
+
 const HOOK_FEEDBACK = /^([A-Za-z][A-Za-z ]{0,40}?) hook feedback:\s*/u;
 
 export function hookFeedback(text) {
@@ -637,7 +649,8 @@ export function translate(ctx, msg) {
         if (part.type !== 'tool_result') continue;
         const id = part.tool_use_id;
         if (next.agents[id]) {
-          events.push({ kind: 'agent.completed', content: { agentId: id, result: toolResultText(part), isError: Boolean(part.is_error) } });
+          const launched = agentLaunched(part, msg);
+          events.push({ kind: 'agent.completed', content: { agentId: id, result: toolResultText(part), isError: Boolean(part.is_error), ...(launched ? { launched: true } : {}) } });
           delete next.agents[id];
           continue;
         }
