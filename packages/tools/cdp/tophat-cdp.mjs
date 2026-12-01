@@ -96,6 +96,9 @@ const VERBS = {
     [TARGET, pos('selector', { help: "CSS selector, optionally frame-piercing: 'IFRAME_CSS >>> ELEMENT_CSS'" }), soft('text')],
     [...TEXT_SOURCES, opt('--selector-file', { metavar: 'PATH' }), flag('--append'), flag('--no-click'), flag('--no-scroll'), flag('--no-focus-check'), flag('--allow-error'),
       opt('--settle', { type: 'float', default: 250 }), opt('--input-target'), flag('--dom-value'), FORCE, NFE]),
+  select: v("Choose an option of a <select> by value or visible text, in whatever frame owns it (frame-piercing selector). The text may come from --secret-from VAULT_ID:exp_month|exp_year|exp_year2 (derived in process from the card's exp), so an expiry month/year is never read or printed by the caller. Exit 8 if no option matched.",
+    [TARGET, pos('selector', { help: "CSS selector of the <select>, optionally frame-piercing: 'IFRAME_CSS >>> SELECT_CSS'" }), soft('text')],
+    [...TEXT_SOURCES, opt('--selector-file', { metavar: 'PATH' }), flag('--no-scroll'), FORCE]),
   clear: v('Empty a field: click, select all, insert nothing, verify empty. Never a Backspace loop.', [TARGET, pos('selector')],
     [flag('--no-click'), flag('--no-scroll'), flag('--no-focus-check'), flag('--allow-error'), opt('--settle', { type: 'float', default: 250 }), FORCE, NFE]),
   upload: v('Attach local files to an <input type=file> with DOM.setFileInputFiles (no file dialog, no drag). Added 2026-10-31 for Mercury Bill Pay (raw websocket scripts before).', [TARGET, pos('selector', { help: 'CSS selector of the file input (default: input[type=file])' }), pos('files', { nargs: '+' })], [opt('--index', { type: 'int', default: 0 }), FORCE]),
@@ -468,6 +471,19 @@ const CMD = {
   async _read(ep, a, sel, prop) {
     const { target } = await select(ep, a);
     const s = JSON.stringify(sel);
+    if (sel.includes(K.FRAME_SEP)) {
+      // `IFRAME_CSS >>> ELEMENT_CSS`: resolve the chain (OOPIF or same-process cross-origin frame), then read the
+      // property of the element on the socket of the frame that owns it (an Amazon add-card widget, 2026-11-20).
+      const res = new K.Resolver(ep);
+      try {
+        // the walk leaves the element it found in `window.__tophatCdpEl` of the hop's window, also when the last hops
+        // were same-origin frames it descended through itself, so read that rather than re-running one segment
+        const chain = await res.resolve(target, sel), last = chain.hops.at(-1);
+        const value = await K.evalValue(await res.conn(last.targetId), `(()=>{const el=window.__tophatCdpEl;if(!el)throw new Error("no element matches "+${s});return el.${prop};})()`);
+        say(cut(value ?? '', a.max_chars, (n) => `\n... [truncated at ${n} chars]`));
+      } finally { await res.close?.(); }
+      return;
+    }
     const value = await K.withTarget(ep, target, (c) => K.evalValue(c, `(()=>{${K.DEEP}const el=__q1(document,${s});if(!el)throw new Error("no element matches "+${s});return el.${prop};})()`));
     say(cut(value ?? '', a.max_chars, (n) => `\n... [truncated at ${n} chars]`));
   },
@@ -628,6 +644,26 @@ const CMD = {
         out.valueAfter = String(el?.type || '').toLowerCase() !== 'password' ? (el?.value ?? null) : S.placeholder(el?.value || '');
       } catch (e) { if (!(e instanceof K.CdpError)) throw e; out.gone = true; }
       dump(out);
+    } finally { await res.close(); }
+  },
+  async select(ep, a) {
+    const { text, private: priv, secret } = S.resolveText(a, 'select');
+    a.selector = selectorOf(a);
+    const { target, job } = await select(ep, a, 'select in');
+    if (secret) S.checkSecretDestination(target.url, S.secretExpectation(a, job));
+    const res = new K.Resolver(ep);
+    try {
+      const c = await res.locate(target, a.selector, { scroll: !a.no_scroll });
+      if (secret) {   // a <select> is not an input, so checkSecretElement does not apply; the destination check was made above and again now
+        const fresh = (await K.listTargets(ep)).find((t) => t.id.toUpperCase() === c.hops[0].targetId.toUpperCase());
+        S.checkSecretDestination(fresh?.url || target.url, S.secretExpectation(a, job));
+        S.noteSecretFill({ id: c.hops[0].targetId, url: fresh?.url || target.url }, job, 'select', a);
+      }
+      const r = await res.selectOption(c, text);
+      const out = { selector: c.selector, ownerTargetId: c.ownerTargetId, tag: r.tag, options: r.count, ...(priv ? {} : { selectedIndex: r.index }), selected: priv ? '[redacted]' : text, verified: !!r.ok };
+      dump(out);
+      if (!r.ok) throw E(`select: ${r.tag === 'SELECT' ? `no option of the ${r.count} matched ${priv ? '[redacted]' : K.pyRepr(text)}` : `the element is ${r.tag || 'missing'}, not a <select>`}; nothing was changed`, 'verify_failed');
+      return X.ok;
     } finally { await res.close(); }
   },
   async fill(ep, a) { const { text, private: p, secret } = S.resolveText(a, 'fill'); return doFill(ep, a, text, 'fill', p, secret); },

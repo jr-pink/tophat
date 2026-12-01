@@ -28,7 +28,7 @@ const rawOf = (f) => JSON.parse(readFileSync(f, 'utf8'));
 test('setup never adds the group, a hub block or a join', async () => {
   const d = tmp(), config = path.join(d, 'conf/tophat.instance.json');
   const saved = process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_API_KEY;
-  try { await setup({ name: 'demo', owner: 'Sam', config, install: false, start: false, port: 47998 }, () => {}); } finally { if (saved !== undefined) process.env.ANTHROPIC_API_KEY = saved; }
+  try { await setup({ name: 'demo', owner: 'Sam', config, install: false, build: false, start: false, port: 47998 }, () => {}); } finally { if (saved !== undefined) process.env.ANTHROPIC_API_KEY = saved; }
   const raw = rawOf(config);
   assert.ok(!raw.hub && !raw.scope?.join?.length, JSON.stringify(raw.scope));
   assert.ok(!readFileSync(config, 'utf8').includes('tophat-users') && !readFileSync(config, 'utf8').includes('hub.tophat.md'));

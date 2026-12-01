@@ -459,6 +459,14 @@ export class Resolver {
     const t = JSON.stringify(text);
     return (await evaluate(conn, `(()=>{const el=window.__tophatCdpEl;const d=Object.getOwnPropertyDescriptor(el.constructor.prototype,"value");if(d&&d.set){d.set.call(el,${t});}else{el.value=${t};}el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}));return el.value;})()`)).value;
   }
+  /** Choose an <option> of a <select> by value or visible text (leading zeros ignored for numbers), in the frame that owns it.
+   *  Events are made with createEvent: some hosted pages (Zuora's MooTools) replace the Event constructor. Returns {ok, count, index, tag}; never the option text. */
+  async selectOption(c, text) {
+    const hop = c.hops.at(-1), conn = await this.conn(hop.targetId);
+    await evaluate(conn, WALK(hop.segments));
+    const t = JSON.stringify(String(text));
+    return (await evaluate(conn, `(()=>{const el=window.__tophatCdpEl;if(!el||el.tagName!=="SELECT")return {ok:false,tag:el?el.tagName:null,count:0,index:-1};const want=${t};const norm=(x)=>{x=String(x).trim();return /^\\d+$/.test(x)?String(parseInt(x,10)):x.toLowerCase();};const opts=[...el.options];let i=opts.findIndex((o)=>o.value===want||o.text.trim()===want);if(i<0)i=opts.findIndex((o)=>norm(o.value)===norm(want)||norm(o.text)===norm(want));if(i<0)return {ok:false,tag:"SELECT",count:opts.length,index:-1};const d=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value");if(d&&d.set)d.set.call(el,opts[i].value);else el.value=opts[i].value;el.selectedIndex=i;for(const n of ["input","change"]){const e=document.createEvent("Event");e.initEvent(n,true,true);el.dispatchEvent(e);}return {ok:el.selectedIndex===i,tag:"SELECT",count:opts.length,index:el.selectedIndex};})()`)).value;
+  }
   describe(c) {
     const r2 = (n) => Math.round(n * 100) / 100;
     return { selector: c.selector, canonicalSelector: c.canonicalSelector, frames: c.hops.map((h) => ({ targetId: h.targetId, segments: h.segments, originX: h.baseX, originY: h.baseY })),
