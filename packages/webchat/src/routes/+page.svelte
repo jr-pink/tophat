@@ -1243,7 +1243,14 @@
     const id = session.newConversationId();
     lastNewChatId = id;
     // The agent is the one he last used (agent-preference.js); nothing stored leaves the default.
-    session.create(id, { title: 'New chat', ...newChatSettings(), ...scopePayload(focusedId), ...workspacePayload() });
+    const newPayload = { title: 'New chat', ...newChatSettings(), ...scopePayload(focusedId), ...workspacePayload() };
+    // Not saved until he types: a plain new chat is the transient chat (see core/transient.js), committed by the first
+    // send/draft and dropped untouched. A split keeps the eager create so it never displaces another pane's blank chat.
+    if (split === true) session.create(id, newPayload);
+    else {
+      pane('transient.set', { id });
+      session.createProvisional(id, newPayload);
+    }
     pane('pane.openFor', { id, split, viewportPx });
     onboard('chat.created', { chat: id, split });
     sidebarOpen = false;
