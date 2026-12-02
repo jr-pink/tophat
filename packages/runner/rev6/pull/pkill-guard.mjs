@@ -1,21 +1,22 @@
 // `pkill -f PAT` / `pgrep -f PAT` match full argv, and the ssh (or bash -c) that carries the command has PAT in its own argv, so the kill takes
-// out the very session running it (exit 255 / 143, work half done). A bracket class in the pattern ('[v]scode-server') matches the target but
-// not its own text, so that form is the exemption. Without -f (name match) is fine. TOPHAT_PKILL_GUARD=0 turns the guard off.
+// out the very session running it (exit 255 / 143, work half done). The shell tool fixes it in place: the first letter or digit of PAT goes into a
+// bracket class ('record_cams.py' -> '[r]ecord_cams.py'), which matches the target but not its own text, and the command runs as the model meant.
+// Quoted patterns keep their quotes; an unquoted one gets backslash-escaped brackets (\[r\]ecord), which survives any nesting of ssh / bash -c quotes
+// and cannot glob. Without -f (name match) nothing changes. TOPHAT_PKILL_GUARD=0 turns it off.
 const RE = /\b(pkill|pgrep)\b((?:\s+-[A-Za-z0-9]+(?:\s+[A-Za-z0-9_,.]+)?|\s+--[a-z-]+)*)\s+(?:--\s+)?(['"]?)([^\s'";|&)]+)\3/g;
-export function selfMatchingKills(command) {
-  const bad = [];
-  for (const m of String(command || '').matchAll(RE)) {
-    const flags = m[2] || '';
-    if (!/(^|\s)-[A-Za-z0-9]*f/.test(flags) && !/--full\b/.test(flags)) continue;
-    if (/\[[^\]]+\]/.test(m[4])) continue;
-    bad.push(`${m[1]}${flags} ${m[4]}`);
-  }
-  return bad;
-}
-export function pkillRefusal(command, env = {}) {
-  if (env.TOPHAT_PKILL_GUARD === '0') return null;
-  const bad = selfMatchingKills(command);
-  if (!bad.length) return null;
-  return `refused, nothing ran: \`${bad.join('` and `')}\` matches its own carrier (the ssh or bash -c whose argv contains the pattern) and would kill this very command. `
-    + `Bracket one character so the pattern no longer matches its own text, e.g. pkill -f '[r]ecord_cams.py', or kill by pid (pgrep -f '[r]ecord_cams.py' then kill), or drop -f.`;
+export function fixSelfMatchingKills(command, env = {}) {
+  const text = String(command || '');
+  if (env.TOPHAT_PKILL_GUARD === '0') return { command: text, fixed: [] };
+  const fixed = [];
+  const out = text.replace(RE, (match, tool, flags, q, pat) => {
+    if (!/(^|\s)-[A-Za-z0-9]*f/.test(flags) && !/--full\b/.test(flags)) return match;
+    if (/\[[^\]]+\]/.test(pat)) return match;
+    const at = pat.search(/[A-Za-z0-9]/);
+    if (at < 0) return match;
+    const open = q ? '[' : '\\[', close = q ? ']' : '\\]';
+    const next = `${pat.slice(0, at)}${open}${pat[at]}${close}${pat.slice(at + 1)}`;
+    fixed.push(`${tool} -f ${pat}`);
+    return match.slice(0, match.length - 2 * q.length - pat.length) + q + next + q;
+  });
+  return { command: out, fixed };
 }
