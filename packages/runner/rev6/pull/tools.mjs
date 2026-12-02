@@ -3,6 +3,7 @@
 // browser and computer use keep their handlers in rev5 until the tools piece ports them; they plug in below.
 // Safety mechanics live here: every result is scrubbed of known secrets, the shell gets no credential env,
 // plan mode refuses mutating tools.
+import { pkillRefusal } from './pkill-guard.mjs';
 import { runForeground, killGroup } from './shell-group.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -487,6 +488,8 @@ export function createTools({ db, sessionId, cwd, roots = [], env = process.env,
       }));
     },
     async shell(i) {
+      const pkillRefused = pkillRefusal(i.command, env);
+      if (pkillRefused) return { error: pkillRefused };
       const at = i.cwd ? boundary.check(i.cwd, cwd) : cwd;
       if (i.background) return jobs.start('shell', i, i.command, at);
       // A foreground command still running after SHELL_AUTOBG_MS becomes a background job ("backgrounded as job_..."), as in the Claude CLI
