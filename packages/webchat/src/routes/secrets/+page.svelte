@@ -32,6 +32,7 @@
   let selectedId = $state(null);
   let revealed = $state(null);             // { id, kind, value }
   let busy = $state(null);
+  let loaded = $state(false);              // false until the first list has painted, from this device or from the Mac
   let error = $state(null);
   let notice = $state('');
   let searchBox;
@@ -45,19 +46,35 @@
     (entry.scopes || []).join(' '), KIND_LABEL[uiKind(entry)], KIND_BY_ID[uiKind(entry)]?.label,
   ].filter(Boolean).join(' ').toLowerCase();
 
+  // One pass over the entries when they change, not one per keystroke, per nav button and per render: the search text, the kind,
+  // the sort key and every count the sidebar shows are computed here once. Typing then only runs `includes` over ready strings.
+  let index = $derived.by(() => {
+    const rows = entries.map((entry) => ({ entry, kind: uiKind(entry), hay: haystack(entry), key: (entry.name || '').toLowerCase() }));
+    rows.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    return rows;
+  });
+  let counts = $derived.by(() => {
+    const kinds = {}; const grp = {}; let live = 0; let archivedCount = 0;
+    for (const { entry, kind } of index) {
+      if (entry.archived) { archivedCount++; continue; }
+      live++; kinds[kind] = (kinds[kind] || 0) + 1;
+      for (const g of entry.groups || []) grp[g] = (grp[g] || 0) + 1;
+    }
+    return { kinds, grp, live, archived: archivedCount };
+  });
   let groups = $derived([...new Set(entries.flatMap((entry) => visibleGroups(entry.groups)))].sort());
 
-  let scoped = $derived(entries.filter((entry) => {
-    if (scope.type === 'kind') return uiKind(entry) === scope.id;
-    if (scope.type === 'group') return (entry.groups || []).includes(scope.id);
+  let scoped = $derived(index.filter(({ entry, kind }) => {
+    if (scope.type === 'kind') return !entry.archived && kind === scope.id;
+    if (scope.type === 'group') return !entry.archived && (entry.groups || []).includes(scope.id);
     if (scope.type === 'archived') return entry.archived;
     return !entry.archived;
   }));
 
   let shown = $derived.by(() => {
     const needle = query.trim().toLowerCase();
-    const rows = needle ? scoped.filter((entry) => haystack(entry).includes(needle)) : scoped;
-    return [...rows].sort((a, b) => (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' }));
+    const rows = needle ? scoped.filter((row) => row.hay.includes(needle)) : scoped;
+    return rows.map((row) => row.entry);
   });
 
   // The open credential is whatever he picked, whether or not the filter currently shows it: typing in the search box narrows the
@@ -145,8 +162,12 @@
     entries = rows;
     history = replica.history({ limit: 200 });
     localCopy = true;
+    loaded = true;
     return true;
   }
+
+  let entriesSig = '';
+  const signature = (rows) => rows.length + ':' + rows.map((e) => `${e.id}@${e.updatedAt || ''}${e.archived ? 'a' : ''}${(e.groups || []).length}`).join('|');
 
   async function load() {
     try {
@@ -156,8 +177,12 @@
       // about the Mac's lock, so the last real answer stands.
       if (!body.local) macLocked = Boolean(body.status?.initialized && body.status.locked);
       else if (sync.locked) macLocked = true;
-      entries = body.entries || [];
-      history = body.history || [];
+      // the 30 s poll and every refresh land here: an unchanged vault must not rebuild the list under his cursor
+      const next = body.entries || [];
+      const sig = signature(next);
+      if (sig !== entriesSig) { entries = next; entriesSig = sig; }
+      const nextHistory = body.history || [];
+      if (nextHistory.length !== history.length || nextHistory[0]?.revision !== history[0]?.revision) history = nextHistory;
       localCopy = Boolean(body.local);
       if (body.status) status = body.status;
       if (locked && !localReadable) { revealed = null; }
@@ -165,7 +190,7 @@
       if (cause?.locked) macLocked = true;
       if ((cause?.offline || cause?.locked) && !cause?.unreadable) { paintLocal(); return; }
       failed(cause, 'Could not open the vault.');
-    }
+    } finally { loaded = true; }
   }
 
   /** After a write: this device's view first, so an offline change is on screen at once. */
@@ -215,7 +240,7 @@
     // "/" jumps to the search box, but never from inside a field (core/keys.js bindGlobalKeys)
     const unbind = bindGlobalKeys({ '/': () => searchBox?.focus() });
     window.addEventListener('beforeunload', beforeUnload);
-    const timer = setInterval(() => { load(); loadRequests(); }, 30000);
+    const timer = setInterval(() => { if (!document.hidden) { load(); loadRequests(); } }, 30000);
     return () => { clearInterval(timer); stopSync(); replica?.stop(); unbind(); window.removeEventListener('beforeunload', beforeUnload); clearTimeout(revealTimer); };
   });
 
@@ -573,10 +598,10 @@
 
     <nav>
       <button class:on={scope.type === 'all'} onclick={() => go({ type: 'all' })}>
-        All items<span class="count">{entries.filter((e) => !e.archived).length}</span>
+        All items<span class="count">{counts.live}</span>
       </button>
       {#each KINDS as kind (kind.id)}
-        {@const n = entries.filter((e) => !e.archived && uiKind(e) === kind.id).length}
+        {@const n = counts.kinds[kind.id] || 0}
         {#if n}
           <button class:on={scope.type === 'kind' && scope.id === kind.id} onclick={() => go({ type: 'kind', id: kind.id })}>
             {kind.plural}<span class="count">{n}</span>
@@ -588,7 +613,7 @@
         <p class="section">Groups</p>
         {#each groups as group (group)}
           <button class:on={scope.type === 'group' && scope.id === group} onclick={() => go({ type: 'group', id: group })}>
-            <span class="grp">{group}</span><span class="count">{entries.filter((e) => !e.archived && (e.groups || []).includes(group)).length}</span>
+            <span class="grp">{group}</span><span class="count">{counts.grp[group] || 0}</span>
           </button>
         {/each}
       {/if}
@@ -596,7 +621,7 @@
       <p class="section">Vault</p>
       <button class:on={scope.type === 'activity'} onclick={() => go({ type: 'activity' })}>Activity</button>
       <button class:on={scope.type === 'archived'} onclick={() => go({ type: 'archived' })}>
-        Archived<span class="count">{entries.filter((e) => e.archived).length}</span>
+        Archived<span class="count">{counts.archived}</span>
       </button>
       <button class:on={scope.type === 'requests'} onclick={() => go({ type: 'requests' })}>
         Requests{#if requests.length}<span class="count badge">{requests.length}</span>{/if}
@@ -788,6 +813,10 @@
                 </button>
               </li>
             {/if}
+            {#if !loaded}
+              <li class="loading" data-testid="list-loading" aria-busy="true"><span class="spin"></span>Loading credentials…</li>
+              {#each [0, 1, 2, 3, 4, 5, 6, 7] as n (n)}<li class="skel" aria-hidden="true"><span></span><span></span></li>{/each}
+            {/if}
             {#each shown as entry (entry.id)}
               <li>
                 <button class:on={entry.id === selectedId && mode !== 'new'} onclick={() => select(entry)} data-testid="entry">
@@ -799,7 +828,7 @@
                 </button>
               </li>
             {:else}
-              {#if !newDirty}
+              {#if !newDirty && loaded}
                 <li class="empty">
                   {#if query.trim()}Nothing matches “{query}”. <button class="link" onclick={() => (query = '')}>Clear search</button>
                   {:else if scope.type === 'archived'}Nothing is archived.
@@ -951,7 +980,14 @@
   .listcol { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
   .listhead { display: flex; align-items: center; justify-content: space-between; padding: 8px 14px 0; }
   .list { list-style: none; margin: 0; padding: 8px; overflow-y: auto; flex: 1; min-height: 0; }
-  .list li { margin: 0; }
+  .list li { margin: 0; content-visibility: auto; contain-intrinsic-size: auto 52px; }
+  .list li.loading { content-visibility: visible; display: flex; align-items: center; gap: 8px; padding: 8px 10px; color: var(--muted, #9a9086); font-size: 13px; }
+  .list li.skel { content-visibility: visible; padding: 8px 10px; display: grid; gap: 6px; }
+  .list li.skel span { display: block; height: 10px; border-radius: 4px; background: var(--bg-raised); animation: pulse 1.1s ease-in-out infinite; }
+  .list li.skel span:first-child { width: 55%; } .list li.skel span:last-child { width: 35%; height: 8px; }
+  .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .7s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes pulse { 50% { opacity: .4; } }
   .list button {
     display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
     width: 100%; text-align: left; padding: 8px 10px; border-radius: 8px;
